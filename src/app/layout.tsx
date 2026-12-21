@@ -22,8 +22,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col font-sans">
         <header className="border-b border-border bg-surface">
           <nav className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
-            <Link href="/" className="font-display text-lg font-bold tracking-wide text-accent">
+            <Link href="/" className="flex items-center gap-2 font-display text-lg font-bold tracking-wide text-accent">
               {APP_NAME}
+              <span title="Still being built: some things may change or not work yet" className="rounded-full border border-accent/50 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase leading-none tracking-wider">
+                Beta
+              </span>
             </Link>
             <Link href="/characters" className="text-sm text-muted hover:text-foreground">
               Characters

@@ -1,14 +1,37 @@
+import { FAST_CRAFTING } from "./gear";
 import type { Background, Feat } from "./types";
 
-// The four backgrounds and four Origin feats in SRD 5.2.
+// 2024 rules: the 16 backgrounds and 10 Origin feats.
+// Descriptions are short summaries of what each option grants.
 
 export const FEATS: Feat[] = [
   {
     id: "alert",
     name: "Alert",
     category: "origin",
+    description: "Add your Proficiency Bonus to Initiative rolls, and you can swap your Initiative with a willing ally right after rolling.",
+  },
+  {
+    id: "crafter",
+    name: "Crafter",
+    category: "origin",
+    toolChoice: { count: 3, kind: "artisan", from: Object.keys(FAST_CRAFTING) },
     description:
-      "Add your Proficiency Bonus to Initiative rolls. Right after you roll Initiative, you can swap your Initiative with that of one willing ally in the same combat.",
+      "Proficiency with three Artisan's Tools from the Fast Crafting list (Carpenter's, Leatherworker's, Mason's, Potter's, Smith's, Tinker's, Weaver's or Woodcarver's Tools), a 20% discount on nonmagical items, and when you finish a Long Rest you can make one item from that list with a tool you're proficient with; it lasts until your next Long Rest.",
+  },
+  {
+    id: "healer",
+    name: "Healer",
+    category: "origin",
+    description:
+      "As a Utilize action, spend one use of a Healer's Kit to tend a creature within 5 feet: it can spend one of its Hit Point Dice, and regains the roll plus your Proficiency Bonus. When you roll dice to restore Hit Points with a spell or this feat, you can reroll any 1 (and must use the new roll).",
+  },
+  {
+    id: "lucky",
+    name: "Lucky",
+    category: "origin",
+    description:
+      "You have Luck Points equal to your Proficiency Bonus per Long Rest. Spend one to give yourself Advantage on a d20 Test, or to give an attack against you Disadvantage.",
   },
   {
     id: "magic-initiate",
@@ -16,23 +39,44 @@ export const FEATS: Feat[] = [
     category: "origin",
     repeatable: true,
     description:
-      "Learn two cantrips and one level 1 spell from the Cleric, Druid or Wizard spell list. You can cast the level 1 spell once without a spell slot per Long Rest, and with any spell slots you have.",
+      "Learn two cantrips and one level 1 spell from the Cleric, Druid or Wizard list (Intelligence, Wisdom or Charisma is the casting ability). The level 1 spell is always prepared: cast it once per Long Rest without a slot, and with any slots you have. Whenever you gain a level, you can replace one of these spells with another of the same level from the same list. Repeatable with a different list.",
+  },
+  {
+    id: "musician",
+    name: "Musician",
+    category: "origin",
+    toolChoice: { count: 3, kind: "instrument" },
+    description:
+      "Proficiency with three Musical Instruments of your choice. After a Short or Long Rest, you can play to give Heroic Inspiration to a number of allies up to your Proficiency Bonus.",
   },
   {
     id: "savage-attacker",
     name: "Savage Attacker",
     category: "origin",
-    description:
-      "Once per turn when you hit a target with a weapon, you can roll the weapon's damage dice twice and use either roll.",
+    description: "Once per turn when you hit with a weapon, roll its damage dice twice and use either roll.",
   },
   {
     id: "skilled",
     name: "Skilled",
     category: "origin",
     repeatable: true,
-    description: "You gain proficiency in any combination of three skills or tools of your choice.",
+    description: "Gain proficiency in any combination of three skills or tools.",
+  },
+  {
+    id: "tavern-brawler",
+    name: "Tavern Brawler",
+    category: "origin",
+    description:
+      "Your Unarmed Strikes deal 1d4 + Strength damage and you reroll 1s on that damage. You're proficient with improvised weapons, and once per turn an Unarmed Strike hit can push the target 5 feet.",
+  },
+  {
+    id: "tough",
+    name: "Tough",
+    category: "origin",
+    description: "Your Hit Point maximum increases by twice your character level, and by 2 more each time you gain a level.",
   },
 ];
+
 
 export const BACKGROUNDS: Background[] = [
   {
@@ -40,10 +84,29 @@ export const BACKGROUNDS: Background[] = [
     name: "Acolyte",
     abilities: ["int", "wis", "cha"],
     originFeat: "magic-initiate",
+    magicInitiateList: "Cleric",
     skills: ["insight", "religion"],
     tool: "Calligrapher's Supplies",
-    equipment:
-      "Choose A or B: (A) Calligrapher's Supplies, Book (prayers), Holy Symbol, Parchment (10 sheets), Robe, 8 GP; or (B) 50 GP",
+    equipment: { items: ["Calligrapher's Supplies", "Book (prayers)", "Holy Symbol", "Parchment (10 sheets)", "Robe"], gp: 8 },
+  },
+  {
+    id: "artisan",
+    name: "Artisan",
+    abilities: ["str", "dex", "int"],
+    originFeat: "crafter",
+    skills: ["investigation", "persuasion"],
+    tool: "One kind of Artisan's Tools",
+    toolChoice: "artisan",
+    equipment: { items: ["Artisan's Tools (same as above)", "2 Pouches", "Traveler's Clothes"], gp: 32 },
+  },
+  {
+    id: "charlatan",
+    name: "Charlatan",
+    abilities: ["dex", "con", "cha"],
+    originFeat: "skilled",
+    skills: ["deception", "sleightOfHand"],
+    tool: "Forgery Kit",
+    equipment: { items: ["Forgery Kit", "Costume", "Fine Clothes"], gp: 15 },
   },
   {
     id: "criminal",
@@ -52,18 +115,102 @@ export const BACKGROUNDS: Background[] = [
     originFeat: "alert",
     skills: ["sleightOfHand", "stealth"],
     tool: "Thieves' Tools",
-    equipment:
-      "Choose A or B: (A) 2 Daggers, Thieves' Tools, Crowbar, 2 Pouches, Traveler's Clothes, 16 GP; or (B) 50 GP",
+    equipment: { items: ["2 Daggers", "Thieves' Tools", "Crowbar", "2 Pouches", "Traveler's Clothes"], gp: 16 },
+  },
+  {
+    id: "entertainer",
+    name: "Entertainer",
+    abilities: ["str", "dex", "cha"],
+    originFeat: "musician",
+    skills: ["acrobatics", "performance"],
+    tool: "One kind of Musical Instrument",
+    toolChoice: "instrument",
+    equipment: { items: ["Musical Instrument (same as above)", "2 Costumes", "Mirror", "Perfume", "Traveler's Clothes"], gp: 11 },
+  },
+  {
+    id: "farmer",
+    name: "Farmer",
+    abilities: ["str", "con", "wis"],
+    originFeat: "tough",
+    skills: ["animalHandling", "nature"],
+    tool: "Carpenter's Tools",
+    equipment: { items: ["Sickle", "Carpenter's Tools", "Healer's Kit", "Iron Pot", "Shovel", "Traveler's Clothes"], gp: 30 },
+  },
+  {
+    id: "guard",
+    name: "Guard",
+    abilities: ["str", "int", "wis"],
+    originFeat: "alert",
+    skills: ["athletics", "perception"],
+    tool: "One kind of Gaming Set",
+    toolChoice: "gaming",
+    equipment: { items: ["Spear", "Light Crossbow", "20 Bolts", "Gaming Set (same as above)", "Hooded Lantern", "Manacles", "Quiver", "Traveler's Clothes"], gp: 12 },
+  },
+  {
+    id: "guide",
+    name: "Guide",
+    abilities: ["dex", "con", "wis"],
+    originFeat: "magic-initiate",
+    magicInitiateList: "Druid",
+    skills: ["stealth", "survival"],
+    tool: "Cartographer's Tools",
+    equipment: { items: ["Shortbow", "20 Arrows", "Cartographer's Tools", "Bedroll", "Quiver", "Tent", "Traveler's Clothes"], gp: 3 },
+  },
+  {
+    id: "hermit",
+    name: "Hermit",
+    abilities: ["con", "wis", "cha"],
+    originFeat: "healer",
+    skills: ["medicine", "religion"],
+    tool: "Herbalism Kit",
+    equipment: { items: ["Quarterstaff", "Herbalism Kit", "Bedroll", "Book (philosophy)", "Lamp", "Oil (3 flasks)", "Traveler's Clothes"], gp: 16 },
+  },
+  {
+    id: "merchant",
+    name: "Merchant",
+    abilities: ["con", "int", "cha"],
+    originFeat: "lucky",
+    skills: ["animalHandling", "persuasion"],
+    tool: "Navigator's Tools",
+    equipment: { items: ["Navigator's Tools", "2 Pouches", "Traveler's Clothes"], gp: 22 },
+  },
+  {
+    id: "noble",
+    name: "Noble",
+    abilities: ["str", "int", "cha"],
+    originFeat: "skilled",
+    skills: ["history", "persuasion"],
+    tool: "One kind of Gaming Set",
+    toolChoice: "gaming",
+    equipment: { items: ["Gaming Set (same as above)", "Fine Clothes", "Perfume"], gp: 29 },
   },
   {
     id: "sage",
     name: "Sage",
     abilities: ["con", "int", "wis"],
     originFeat: "magic-initiate",
+    magicInitiateList: "Wizard",
     skills: ["arcana", "history"],
     tool: "Calligrapher's Supplies",
-    equipment:
-      "Choose A or B: (A) Quarterstaff, Calligrapher's Supplies, Book (history), Parchment (8 sheets), Robe, 8 GP; or (B) 50 GP",
+    equipment: { items: ["Quarterstaff", "Calligrapher's Supplies", "Book (history)", "Parchment (8 sheets)", "Robe"], gp: 8 },
+  },
+  {
+    id: "sailor",
+    name: "Sailor",
+    abilities: ["str", "dex", "wis"],
+    originFeat: "tavern-brawler",
+    skills: ["acrobatics", "perception"],
+    tool: "Navigator's Tools",
+    equipment: { items: ["Dagger", "Navigator's Tools", "Rope", "Traveler's Clothes"], gp: 20 },
+  },
+  {
+    id: "scribe",
+    name: "Scribe",
+    abilities: ["dex", "int", "wis"],
+    originFeat: "skilled",
+    skills: ["investigation", "perception"],
+    tool: "Calligrapher's Supplies",
+    equipment: { items: ["Calligrapher's Supplies", "Fine Clothes", "Lamp", "Oil (3 flasks)", "Parchment (12 sheets)"], gp: 23 },
   },
   {
     id: "soldier",
@@ -72,13 +219,18 @@ export const BACKGROUNDS: Background[] = [
     originFeat: "savage-attacker",
     skills: ["athletics", "intimidation"],
     tool: "One kind of Gaming Set",
-    equipment:
-      "Choose A or B: (A) Spear, Shortbow, 20 Arrows, Gaming Set, Healer's Kit, Quiver, Traveler's Clothes, 14 GP; or (B) 50 GP",
+    toolChoice: "gaming",
+    equipment: { items: ["Spear", "Shortbow", "20 Arrows", "Gaming Set (same as above)", "Healer's Kit", "Quiver", "Traveler's Clothes"], gp: 14 },
+  },
+  {
+    id: "wayfarer",
+    name: "Wayfarer",
+    abilities: ["dex", "wis", "cha"],
+    originFeat: "lucky",
+    skills: ["insight", "stealth"],
+    tool: "Thieves' Tools",
+    equipment: { items: ["2 Daggers", "Thieves' Tools", "Gaming Set (any)", "Bedroll", "2 Pouches", "Traveler's Clothes"], gp: 16 },
   },
 ];
 
-/** Magic Initiate spell list granted by each background that gives the feat. */
-export const MAGIC_INITIATE_LIST: Record<string, string> = {
-  acolyte: "Cleric",
-  sage: "Wizard",
-};
+export const MAGIC_INITIATE_LISTS = ["Cleric", "Druid", "Wizard"] as const;

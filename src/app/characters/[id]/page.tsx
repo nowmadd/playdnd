@@ -35,7 +35,23 @@ async function Sheet({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <CharacterSheet character={character} level={character.level} />
+      <div className="flex justify-end">
+        <Link
+          href={`/characters/${character.id}/edit`}
+          className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-background hover:bg-accent-strong"
+        >
+          Edit character
+        </Link>
+      </div>
+      <CharacterSheet
+        character={character}
+        level={character.level}
+        characterId={character.id}
+        play={character.play}
+        portrait={character.portrait}
+        advancement={character.advancement ?? []}
+        current={character.current}
+      />
       <form action={deleteCharacter} className="border-t border-border pt-6">
         <input type="hidden" name="id" value={character.id} />
         <DeleteCharacterButton name={character.name} />

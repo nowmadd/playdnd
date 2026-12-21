@@ -5,6 +5,27 @@ import type { Species } from "./types";
 
 export const SPECIES: Species[] = [
   {
+    id: "aasimar",
+    spells: { cantrips: ["light"] },
+    name: "Aasimar",
+    sizes: ["Medium", "Small"],
+    speed: 30,
+    darkvision: 60,
+    traits: [
+      { name: "Celestial Resistance", description: "You have Resistance to Necrotic and Radiant damage." },
+      { name: "Darkvision", description: "You can see in dim light within 60 feet as if it were bright light." },
+      {
+        name: "Healing Hands",
+        description: "Magic action: touch a creature and roll a number of d4s equal to your Proficiency Bonus; it regains that many Hit Points. Once per Long Rest.",
+      },
+      { name: "Light Bearer", description: "You know the Light cantrip (Charisma is your spellcasting ability for it)." },
+      {
+        name: "Celestial Revelation (level 3)",
+        description: "Bonus Action: transform for 1 minute (or until you end it). Once on each of your turns, one target you damage with an attack or spell takes extra damage equal to your Proficiency Bonus (Necrotic for the Shroud, otherwise Radiant). Choose each time: Heavenly Wings (Fly Speed equal to your Speed), Inner Radiance (Bright Light 10 ft and Dim Light 10 ft more; at the end of each of your turns, each creature within 10 ft takes Radiant damage equal to your Proficiency Bonus) or Necrotic Shroud (creatures other than your allies within 10 ft make a Charisma save, DC 8 + Charisma modifier + Proficiency Bonus, or are Frightened until the end of your next turn). Once per Long Rest.",
+      },
+    ],
+  },
+  {
     id: "dragonborn",
     name: "Dragonborn",
     sizes: ["Medium"],
@@ -62,6 +83,7 @@ export const SPECIES: Species[] = [
   },
   {
     id: "elf",
+    spellAbilityChoice: true,
     name: "Elf",
     sizes: ["Medium"],
     speed: 30,
@@ -78,17 +100,20 @@ export const SPECIES: Species[] = [
       choices: [
         {
           id: "drow",
+          spells: { cantrips: ["dancing-lights"], level3: "faerie-fire", level5: "darkness" },
           name: "Drow",
           darkvision: 120,
           description: "Darkvision 120 ft. Dancing Lights cantrip; Faerie Fire at level 3; Darkness at level 5.",
         },
         {
           id: "high-elf",
+          spells: { cantrips: ["prestidigitation"], level3: "detect-magic", level5: "misty-step" },
           name: "High Elf",
           description: "Prestidigitation cantrip (swap for another Wizard cantrip on a Long Rest); Detect Magic at level 3; Misty Step at level 5.",
         },
         {
           id: "wood-elf",
+          spells: { cantrips: ["druidcraft"], level3: "longstrider", level5: "pass-without-trace" },
           name: "Wood Elf",
           speed: 35,
           description: "Speed 35 ft. Druidcraft cantrip; Longstrider at level 3; Pass without Trace at level 5.",
@@ -98,6 +123,7 @@ export const SPECIES: Species[] = [
   },
   {
     id: "gnome",
+    spellAbilityChoice: true,
     name: "Gnome",
     sizes: ["Small"],
     speed: 30,
@@ -111,11 +137,13 @@ export const SPECIES: Species[] = [
       choices: [
         {
           id: "forest-gnome",
+          spells: { cantrips: ["minor-illusion"], level1: "speak-with-animals" },
           name: "Forest Gnome",
           description: "Minor Illusion cantrip. You always have Speak with Animals prepared and can cast it without a slot Proficiency Bonus times per Long Rest.",
         },
         {
           id: "rock-gnome",
+          spells: { cantrips: ["mending", "prestidigitation"] },
           name: "Rock Gnome",
           description: "Mending and Prestidigitation cantrips. You can spend 10 minutes casting Prestidigitation to build a Tiny clockwork device.",
         },
@@ -135,7 +163,7 @@ export const SPECIES: Species[] = [
       },
       {
         name: "Powerful Build",
-        description: "You have Advantage on checks to end the Grappled condition, and count as one size larger for carrying capacity.",
+        description: "You have Advantage on saving throws to end the Grappled condition, and count as one size larger for carrying capacity.",
       },
     ],
     option: {
@@ -198,6 +226,8 @@ export const SPECIES: Species[] = [
   },
   {
     id: "tiefling",
+    spells: { cantrips: ["thaumaturgy"] },
+    spellAbilityChoice: true,
     name: "Tiefling",
     sizes: ["Medium", "Small"],
     speed: 30,
@@ -211,16 +241,19 @@ export const SPECIES: Species[] = [
       choices: [
         {
           id: "abyssal",
+          spells: { cantrips: ["poison-spray"], level3: "ray-of-sickness", level5: "hold-person" },
           name: "Abyssal",
           description: "Resistance to Poison damage. Poison Spray cantrip; Ray of Sickness at level 3; Hold Person at level 5.",
         },
         {
           id: "chthonic",
+          spells: { cantrips: ["chill-touch"], level3: "false-life", level5: "ray-of-enfeeblement" },
           name: "Chthonic",
           description: "Resistance to Necrotic damage. Chill Touch cantrip; False Life at level 3; Ray of Enfeeblement at level 5.",
         },
         {
           id: "infernal",
+          spells: { cantrips: ["fire-bolt"], level3: "hellish-rebuke", level5: "darkness" },
           name: "Infernal",
           description: "Resistance to Fire damage. Fire Bolt cantrip; Hellish Rebuke at level 3; Darkness at level 5.",
         },

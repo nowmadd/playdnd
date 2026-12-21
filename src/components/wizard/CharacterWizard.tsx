@@ -3,10 +3,21 @@
 import { useState, useTransition } from "react";
 import { saveCharacter } from "@/app/characters/actions";
 import { CharacterSheet } from "@/components/CharacterSheet";
-import { STEPS, grantedSkills, validateCharacter, type Step } from "@/lib/character/rules";
+import {
+  STEPS,
+  cantripCount,
+  featSkillCount,
+  grantedSkills,
+  languageCount,
+  magicInitiateSources,
+  toolSlots,
+  validateCharacter,
+  weaponMasteryOptions,
+  type Step,
+} from "@/lib/character/rules";
 import type { CharacterInput } from "@/lib/character/schema";
-import { getBackground, getFeat, getSpecies } from "@/lib/rules";
-import { AbilitiesStep, BackgroundStep, ClassStep, DetailsStep, SkillsStep, SpeciesStep, UNASSIGNED } from "./steps";
+import { RARE_LANGUAGES, getBackground, getClass, getFeat, getSpecies } from "@/lib/rules";
+import { AbilitiesStep, BackgroundStep, ClassStep, DetailsStep, EquipmentStep, SkillsStep, SpeciesStep, SpellsStep, UNASSIGNED } from "./steps";
 
 const STEP_LABELS: Record<Step | "review", string> = {
   class: "Class",
@@ -14,6 +25,8 @@ const STEP_LABELS: Record<Step | "review", string> = {
   species: "Species",
   abilities: "Abilities",
   skills: "Skills",
+  spells: "Spells",
+  equipment: "Equipment",
   details: "Details",
   review: "Review",
 };
@@ -32,6 +45,13 @@ const EMPTY: CharacterInput = {
   classSkills: [],
   speciesSkills: [],
   featSkills: [],
+  classChoices: {},
+  expertise: [],
+  spells: { cantrips: [], prepared: [] },
+  magicInitiate: {},
+  weaponMasteries: [],
+  toolChoices: {},
+  featTools: [],
   languages: [],
 };
 
@@ -41,6 +61,53 @@ function applyChange(prev: CharacterInput, patch: Partial<CharacterInput>): Char
 
   if (patch.classId !== undefined && patch.classId !== prev.classId) {
     next.classSkills = [];
+    next.classChoices = {};
+    next.expertise = [];
+    next.spells = { cantrips: [], prepared: [] };
+    next.weaponMasteries = [];
+    next.tomeSpells = undefined;
+    next.equipment = undefined; // class kits differ between classes
+  }
+
+  if (patch.speciesId !== undefined && patch.speciesId !== prev.speciesId) next.speciesSpellAbility = undefined;
+
+  // Pact of the Tome spells only apply while that invocation is chosen.
+  if (next.classChoices?.invocation !== "pact-of-the-tome") next.tomeSpells = undefined;
+
+  // Weapon Mastery picks must stay within what the class (and its order) is proficient with.
+  const masteryIds = new Set(weaponMasteryOptions(next).map((w) => w.id));
+  next.weaponMasteries = (next.weaponMasteries ?? []).filter((id) => masteryIds.has(id));
+
+  // Keep only tool picks whose source (background, class, feat) still exists.
+  const slots = toolSlots(next);
+  const prevSlots = new Map(toolSlots(prev).map((s) => [s.key, s.label]));
+  next.toolChoices = Object.fromEntries(
+    slots
+      .filter((s) => prevSlots.get(s.key) === s.label) // same source and kind
+      .map((s) => [s.key, (next.toolChoices?.[s.key] ?? []).filter((t) => s.options.includes(t))]),
+  );
+
+  // Languages: trim to the allowed number and drop rare ones if no longer allowed.
+  const rareAllowed = getClass(next.classId)?.bonusLanguages ?? 0;
+  const rare = RARE_LANGUAGES as readonly string[];
+  let langs = next.languages;
+  if (!rareAllowed) langs = langs.filter((l) => !rare.includes(l));
+  next.languages = langs.slice(0, languageCount(next));
+
+  // Too many cantrips after switching away from Thaumaturge or Magician: drop the extras.
+  const cantrips = next.spells?.cantrips ?? [];
+  const maxCantrips = cantripCount(next);
+  if (cantrips.length > maxCantrips) next.spells = { ...next.spells!, cantrips: cantrips.slice(0, maxCantrips) };
+
+  // Magic Initiate picks only make sense for the list they were made from.
+  const miLists = Object.fromEntries(magicInitiateSources(next).map((s) => [s.key, s.list]));
+  const prevLists = Object.fromEntries(magicInitiateSources(prev).map((s) => [s.key, s.list]));
+  for (const key of ["background", "bonus"] as const) {
+    if (miLists[key] !== prevLists[key] && next.magicInitiate?.[key]) {
+      const rest = { ...next.magicInitiate };
+      delete rest[key];
+      next.magicInitiate = rest;
+    }
   }
 
   if (patch.backgroundId !== undefined && patch.backgroundId !== prev.backgroundId) {
@@ -54,8 +121,8 @@ function applyChange(prev: CharacterInput, patch: Partial<CharacterInput>): Char
     const feat = getFeat(next.bonusFeat ?? "");
     if (feat && bg?.originFeat === feat.id && !feat.repeatable) {
       next.bonusFeat = undefined;
-      next.featSkills = [];
     }
+    if (bg?.magicInitiateList && bg.magicInitiateList === next.bonusFeatList) next.bonusFeatList = undefined;
   }
 
   if (patch.speciesId !== undefined && patch.speciesId !== prev.speciesId) {
@@ -64,20 +131,53 @@ function applyChange(prev: CharacterInput, patch: Partial<CharacterInput>): Char
     next.size = sp?.sizes[0] ?? "Medium";
     next.speciesSkills = [];
     next.bonusFeat = undefined;
-    next.featSkills = [];
   }
 
   if (patch.bonusFeat !== undefined && patch.bonusFeat !== prev.bonusFeat) {
-    next.featSkills = [];
+    next.bonusFeatList = undefined;
   }
+
+  // The number of Skilled picks depends on background + bonus feat; start over if it changed.
+  if (featSkillCount(next) !== featSkillCount(prev)) {
+    next.featSkills = [];
+    next.featTools = [];
+  }
+
+  // Expertise only applies to skills the character is still proficient in.
+  const proficient = new Set([...grantedSkills(next.backgroundId), ...next.classSkills, ...next.speciesSkills, ...next.featSkills]);
+  next.expertise = (next.expertise ?? []).filter((s) => proficient.has(s));
 
   return next;
 }
 
-export function CharacterWizard() {
-  const [draft, setDraft] = useState<CharacterInput>(EMPTY);
-  const [step, setStep] = useState<WizardStep>("class");
-  const [rolls, setRolls] = useState<number[]>([]);
+/** Fill in fields that characters saved by older versions of the app don't have. */
+function fromSaved(saved: CharacterInput): CharacterInput {
+  return {
+    ...EMPTY,
+    ...saved,
+    classChoices: saved.classChoices ?? {},
+    expertise: saved.expertise ?? [],
+    spells: saved.spells ?? { cantrips: [], prepared: [] },
+    magicInitiate: saved.magicInitiate ?? {},
+    weaponMasteries: saved.weaponMasteries ?? [],
+    toolChoices: saved.toolChoices ?? {},
+    featTools: saved.featTools ?? [],
+  };
+}
+
+/** Create a character, or edit one when `initial` and `characterId` are given. */
+export function CharacterWizard({ initial, characterId }: { initial?: CharacterInput; characterId?: string } = {}) {
+  const [draft, setDraft] = useState<CharacterInput>(() => (initial ? fromSaved(initial) : EMPTY));
+  // Editing opens on the first step that needs attention, or on Review if nothing does.
+  const [step, setStep] = useState<WizardStep>(() => {
+    if (!initial) return "class";
+    const errors = validateCharacter(fromSaved(initial));
+    return ALL_STEPS.find((s) => s !== "review" && errors.some((e) => e.step === s)) ?? "review";
+  });
+  // Rolled scores can be reassigned among themselves, so start from the saved values.
+  const [rolls, setRolls] = useState<number[]>(() =>
+    initial?.scoreMethod === "roll" ? Object.values(initial.baseScores).filter((v) => v > 0) : [],
+  );
   const [saveErrors, setSaveErrors] = useState<string[]>([]);
   const [saving, startSaving] = useTransition();
 
@@ -98,7 +198,7 @@ export function CharacterWizard() {
   const save = () =>
     startSaving(async () => {
       setSaveErrors([]);
-      const result = await saveCharacter(draft);
+      const result = await saveCharacter(draft, characterId);
       // On success the server redirects to the new sheet, so we only get here on failure.
       if (result && !result.ok) setSaveErrors(result.errors);
     });
@@ -139,6 +239,8 @@ export function CharacterWizard() {
         {step === "species" && <SpeciesStep {...stepProps} />}
         {step === "abilities" && <AbilitiesStep {...stepProps} rolls={rolls} setRolls={setRolls} />}
         {step === "skills" && <SkillsStep {...stepProps} />}
+        {step === "spells" && <SpellsStep {...stepProps} />}
+        {step === "equipment" && <EquipmentStep {...stepProps} />}
         {step === "details" && <DetailsStep {...stepProps} />}
         {step === "review" && <CharacterSheet character={draft} />}
       </div>
@@ -166,7 +268,7 @@ export function CharacterWizard() {
               disabled={saving || errors.length > 0}
               className="rounded-md bg-accent px-5 py-2 font-semibold text-background hover:bg-accent-strong disabled:opacity-50"
             >
-              {saving ? "Saving…" : "Save character"}
+              {saving ? "Saving…" : characterId ? "Save changes" : "Save character"}
             </button>
           ) : (
             <button

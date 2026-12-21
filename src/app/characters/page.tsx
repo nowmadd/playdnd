@@ -42,12 +42,23 @@ async function CharacterList() {
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {characters.map((c) => (
         <li key={c.id}>
-          <Link href={`/characters/${c.id}`} className="block rounded-xl border border-border bg-surface p-5 hover:border-accent">
-            <div className="font-display text-xl font-semibold">{c.name}</div>
-            <div className="mt-1 text-sm text-muted">
-              Level {c.level} {getSpecies(c.speciesId)?.name} {getClass(c.classId)?.name}
-            </div>
-            <div className="mt-0.5 text-xs text-muted">{getBackground(c.backgroundId)?.name}</div>
+          <Link href={`/characters/${c.id}`} className="flex items-center gap-4 rounded-xl border border-border bg-surface p-4 hover:border-accent">
+            <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-accent/60 bg-gradient-to-br from-accent/40 via-surface-2 to-background font-display text-2xl font-bold">
+              {c.portrait ? (
+                // A small data URL stored with the character.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={c.portrait} alt="" className="h-full w-full object-cover" />
+              ) : (
+                c.name.slice(0, 1).toUpperCase()
+              )}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate font-display text-xl font-semibold">{c.name}</span>
+              <span className="mt-1 block text-sm text-muted">
+                Level {c.level} {getSpecies(c.speciesId)?.name} {getClass(c.classId)?.name}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted">{getBackground(c.backgroundId)?.name}</span>
+            </span>
           </Link>
         </li>
       ))}

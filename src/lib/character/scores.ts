@@ -36,6 +36,13 @@ export function isValidRolled(scores: AbilityScores): boolean {
   return ABILITIES.every((a) => Number.isInteger(scores[a]) && scores[a] >= 3 && scores[a] <= 18);
 }
 
+/** Manual entry (an existing campaign's character): any whole score from 1 to 20 before background bonuses. */
+export const MANUAL_MIN = 1;
+export const MANUAL_MAX = 20;
+export function isValidManual(scores: AbilityScores): boolean {
+  return ABILITIES.every((a) => Number.isInteger(scores[a]) && scores[a] >= MANUAL_MIN && scores[a] <= MANUAL_MAX);
+}
+
 /** Roll 4d6 and drop the lowest die. `rand` returns a float in [0, 1). */
 export function roll4d6DropLowest(rand: () => number = Math.random): { total: number; dice: number[] } {
   const dice = Array.from({ length: 4 }, () => Math.floor(rand() * 6) + 1);

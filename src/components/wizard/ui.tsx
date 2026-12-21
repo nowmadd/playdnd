@@ -101,3 +101,71 @@ export function SkillPicker({
 
 export const inputClass =
   "w-full rounded-md border border-border bg-surface-2 px-3 py-2 text-foreground placeholder:text-muted focus:border-accent focus:outline-none";
+
+/** Pick exactly `count` values from a list of strings (tools, languages). Single picks swap on click. */
+export function ChipPicker({
+  options,
+  value,
+  count,
+  onChange,
+  disabled = new Set<string>(),
+}: {
+  options: readonly string[];
+  value: string[];
+  count: number;
+  onChange: (values: string[]) => void;
+  disabled?: Set<string>;
+}) {
+  const full = value.length >= count;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map((opt) => {
+        const selected = value.includes(opt);
+        const blocked = !selected && (disabled.has(opt) || (full && count !== 1));
+        return (
+          <button
+            key={opt}
+            type="button"
+            disabled={blocked}
+            aria-pressed={selected}
+            onClick={() => onChange(selected ? value.filter((v) => v !== opt) : count === 1 ? [opt] : [...value, opt])}
+            className={`rounded-full border px-3 py-1 text-sm transition-colors ${
+              selected
+                ? "border-accent bg-accent text-background"
+                : blocked
+                  ? "cursor-not-allowed border-border text-muted opacity-40"
+                  : "border-border hover:border-accent"
+            }`}
+          >
+            {opt}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const CASTING_ABILITIES = [
+  { id: "int", name: "Intelligence" },
+  { id: "wis", name: "Wisdom" },
+  { id: "cha", name: "Charisma" },
+] as const;
+
+/** Choose Intelligence, Wisdom or Charisma as a spellcasting ability. */
+export function CastingAbilityPicker({ value, onChange }: { value?: "int" | "wis" | "cha"; onChange: (a: "int" | "wis" | "cha") => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {CASTING_ABILITIES.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          aria-pressed={value === a.id}
+          onClick={() => onChange(a.id)}
+          className={`rounded-md border px-3 py-1.5 text-sm ${value === a.id ? "border-accent bg-accent text-background" : "border-border hover:border-accent"}`}
+        >
+          {a.name}
+        </button>
+      ))}
+    </div>
+  );
+}

@@ -14,6 +14,7 @@ export const CLASSES: ClassDef[] = [
     weapons: ["Simple", "Martial"],
     tools: [],
     unarmoredDefense: ["dex", "con"],
+    weaponMastery: { count: 2, meleeOnly: true },
     features: [
       { name: "Rage", description: "Bonus Action: gain Resistance to Bludgeoning, Piercing and Slashing damage, +2 damage on Strength attacks, and Advantage on Strength checks and saves. 2 uses per Long Rest (regain one on a Short Rest)." },
       { name: "Unarmored Defense", description: "Without armor, your AC equals 10 + Dex modifier + Con modifier. You can still use a Shield." },
@@ -29,8 +30,9 @@ export const CLASSES: ClassDef[] = [
     skillChoices: { count: 3, from: "any" },
     armor: ["Light"],
     weapons: ["Simple"],
-    tools: ["Three Musical Instruments"],
-    spellcasting: { ability: "cha" },
+    tools: [],
+    spellcasting: { ability: "cha", list: "Bard", cantrips: 2, prepared: 4 },
+    toolChoice: { count: 3, kinds: ["instrument"] },
     features: [
       { name: "Bardic Inspiration", description: "Bonus Action: give a creature within 60 feet a d6 it can add to a failed d20 Test. Uses equal to your Charisma modifier (minimum 1) per Long Rest." },
       { name: "Spellcasting", description: "2 cantrips and 4 prepared level 1 spells from the Bard list. 2 level 1 spell slots." },
@@ -46,7 +48,8 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light", "Medium", "Shields"],
     weapons: ["Simple"],
     tools: [],
-    spellcasting: { ability: "wis" },
+    spellcasting: { ability: "wis", list: "Cleric", cantrips: 3, prepared: 4 },
+    level1Choices: ["divineOrder"],
     features: [
       { name: "Spellcasting", description: "3 cantrips and 4 prepared level 1 spells from the Cleric list. 2 level 1 spell slots." },
       { name: "Divine Order", description: "Choose Protector (Martial weapons and Heavy armor training) or Thaumaturge (one extra cantrip, and add your Wisdom modifier to Arcana and Religion checks)." },
@@ -62,7 +65,9 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light", "Shields"],
     weapons: ["Simple"],
     tools: ["Herbalism Kit"],
-    spellcasting: { ability: "wis" },
+    spellcasting: { ability: "wis", list: "Druid", cantrips: 2, prepared: 4, alwaysPrepared: ["speak-with-animals"] },
+    level1Choices: ["primalOrder"],
+    languages: ["Druidic"],
     features: [
       { name: "Spellcasting", description: "2 cantrips and 4 prepared level 1 spells from the Druid list. 2 level 1 spell slots." },
       { name: "Druidic", description: "You know Druidic, the secret language of druids, and always have Speak with Animals prepared." },
@@ -79,6 +84,8 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light", "Medium", "Heavy", "Shields"],
     weapons: ["Simple", "Martial"],
     tools: [],
+    level1Choices: ["fightingStyle"],
+    weaponMastery: { count: 3 },
     features: [
       { name: "Fighting Style", description: "You gain a Fighting Style feat of your choice." },
       { name: "Second Wind", description: "Bonus Action: regain 1d10 + your Fighter level Hit Points. 2 uses (regain one on a Short Rest, all on a Long Rest)." },
@@ -94,8 +101,9 @@ export const CLASSES: ClassDef[] = [
     skillChoices: { count: 2, from: ["acrobatics", "athletics", "history", "insight", "religion", "stealth"] },
     armor: [],
     weapons: ["Simple", "Martial weapons with the Light property"],
-    tools: ["One Artisan's Tool or Musical Instrument"],
+    tools: [],
     unarmoredDefense: ["dex", "wis"],
+    toolChoice: { count: 1, kinds: ["artisan", "instrument"] },
     features: [
       { name: "Martial Arts", description: "While unarmed and unarmored, your Unarmed Strikes and Monk weapons deal 1d6 damage, can use Dexterity, and you can make an Unarmed Strike as a Bonus Action." },
       { name: "Unarmored Defense", description: "Without armor or a Shield, your AC equals 10 + Dex modifier + Wis modifier." },
@@ -111,7 +119,8 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light", "Medium", "Heavy", "Shields"],
     weapons: ["Simple", "Martial"],
     tools: [],
-    spellcasting: { ability: "cha" },
+    spellcasting: { ability: "cha", list: "Paladin", cantrips: 0, prepared: 2 },
+    weaponMastery: { count: 2 },
     features: [
       { name: "Lay On Hands", description: "You have a pool of healing equal to 5 × your Paladin level. Bonus Action: touch a creature and restore Hit Points from the pool, or spend 5 to remove the Poisoned condition." },
       { name: "Spellcasting", description: "2 prepared level 1 spells from the Paladin list. 2 level 1 spell slots." },
@@ -128,7 +137,8 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light", "Medium", "Shields"],
     weapons: ["Simple", "Martial"],
     tools: [],
-    spellcasting: { ability: "wis" },
+    spellcasting: { ability: "wis", list: "Ranger", cantrips: 0, prepared: 2, alwaysPrepared: ["hunters-mark"] },
+    weaponMastery: { count: 2 },
     features: [
       { name: "Spellcasting", description: "2 prepared level 1 spells from the Ranger list. 2 level 1 spell slots." },
       { name: "Favored Enemy", description: "You always have Hunter's Mark prepared and can cast it twice per Long Rest without a spell slot." },
@@ -145,6 +155,10 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light"],
     weapons: ["Simple", "Martial weapons with the Finesse or Light property"],
     tools: ["Thieves' Tools"],
+    expertise: 2,
+    languages: ["Thieves' Cant"],
+    bonusLanguages: 1,
+    weaponMastery: { count: 2 },
     features: [
       { name: "Expertise", description: "Choose 2 of your skill proficiencies. Your Proficiency Bonus is doubled for checks with them." },
       { name: "Sneak Attack", description: "Once per turn, deal an extra 1d6 damage to a creature you hit with a Finesse or Ranged weapon if you have Advantage, or an ally is next to the target." },
@@ -162,7 +176,7 @@ export const CLASSES: ClassDef[] = [
     armor: [],
     weapons: ["Simple"],
     tools: [],
-    spellcasting: { ability: "cha" },
+    spellcasting: { ability: "cha", list: "Sorcerer", cantrips: 4, prepared: 2 },
     features: [
       { name: "Spellcasting", description: "4 cantrips and 2 prepared level 1 spells from the Sorcerer list. 2 level 1 spell slots." },
       { name: "Innate Sorcery", description: "Bonus Action: for 1 minute, your spell save DC rises by 1 and you have Advantage on spell attacks. 2 uses per Long Rest." },
@@ -178,7 +192,8 @@ export const CLASSES: ClassDef[] = [
     armor: ["Light"],
     weapons: ["Simple"],
     tools: [],
-    spellcasting: { ability: "cha" },
+    spellcasting: { ability: "cha", list: "Warlock", cantrips: 2, prepared: 2 },
+    level1Choices: ["invocation"],
     features: [
       { name: "Eldritch Invocations", description: "You gain one Eldritch Invocation of your choice, such as Pact of the Blade or Pact of the Tome." },
       { name: "Pact Magic", description: "2 cantrips and 2 prepared level 1 spells from the Warlock list. 1 spell slot, regained on a Short or Long Rest." },
@@ -194,7 +209,7 @@ export const CLASSES: ClassDef[] = [
     armor: [],
     weapons: ["Simple"],
     tools: [],
-    spellcasting: { ability: "int" },
+    spellcasting: { ability: "int", list: "Wizard", cantrips: 3, prepared: 4, spellbook: 6 },
     features: [
       { name: "Spellcasting", description: "3 cantrips. A spellbook with 6 level 1 Wizard spells, 4 of which you prepare. 2 level 1 spell slots." },
       { name: "Ritual Adept", description: "You can cast any Ritual spell in your spellbook as a Ritual without preparing it." },
