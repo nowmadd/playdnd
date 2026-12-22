@@ -25,10 +25,22 @@ interface CharacterDoc extends CharacterInput {
 
 const collection = () => getDb().collection<CharacterDoc>("characters");
 
+/**
+ * Play state with no null or undefined fields. MongoDB stores a field set to undefined as null, which
+ * the play-state schema (optional, not nullable) would refuse on the next save.
+ */
+export function cleanPlay<T>(value: T): T {
+  if (Array.isArray(value)) return value.filter((v) => v !== null && v !== undefined).map(cleanPlay) as T;
+  if (!value || typeof value !== "object" || value instanceof Date) return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) if (v !== null && v !== undefined) out[k] = cleanPlay(v);
+  return out as T;
+}
+
 function toCharacter(doc: WithId<CharacterDoc>): Character {
   const { _id, createdAt, updatedAt, ...rest } = doc;
   delete (rest as Partial<CharacterDoc>).userId; // never send the owner id to the page
-  return { ...rest, id: _id.toHexString(), createdAt: createdAt.toISOString(), updatedAt: updatedAt.toISOString() };
+  return { ...rest, ...(rest.play ? { play: cleanPlay(rest.play) } : {}), id: _id.toHexString(), createdAt: createdAt.toISOString(), updatedAt: updatedAt.toISOString() };
 }
 
 export async function listCharacters(userId: string): Promise<Character[]> {
@@ -109,7 +121,7 @@ export async function savePlayAt(userId: string, id: string, play: PlayState, ba
   const rev = baseRev === undefined ? {} : baseRev === 0 ? { $or: [{ playRev: { $exists: false } }, { playRev: 0 }] } : { playRev: baseRev };
   const after = await collection().findOneAndUpdate(
     { _id: new ObjectId(id), userId, ...rev },
-    { $set: { play }, $inc: { playRev: 1 } },
+    { $set: { play: cleanPlay(play) }, $inc: { playRev: 1 } },
     { returnDocument: "after", projection: { playRev: 1 } },
   );
   return after ? (after.playRev ?? 1) : null;
@@ -119,7 +131,7 @@ export async function savePlayAt(userId: string, id: string, play: PlayState, ba
 export async function getPlayState(userId: string, id: string): Promise<{ play?: PlayState; rev: number } | null> {
   if (!ObjectId.isValid(id)) return null;
   const doc = await collection().findOne({ _id: new ObjectId(id), userId }, { projection: { play: 1, playRev: 1 } });
-  return doc ? { play: doc.play, rev: doc.playRev ?? 0 } : null;
+  return doc ? { play: doc.play && cleanPlay(doc.play), rev: doc.playRev ?? 0 } : null;
 }
 
 /**
@@ -131,7 +143,7 @@ export async function modifyPlay(ownerId: string, id: string, change: (play: Pla
   for (let i = 0; i < tries; i++) {
     const doc = await collection().findOne({ _id: new ObjectId(id), userId: ownerId });
     if (!doc) return null;
-    const next = change(doc.play, toCharacter(doc));
+    const next = change(doc.play && cleanPlay(doc.play), toCharacter(doc));
     if (!next) return null;
     if ((await savePlayAt(ownerId, id, next, doc.playRev ?? 0)) !== null) return next;
   }

@@ -47,6 +47,8 @@ export interface Fighter {
   defenses: Defenses;
   /** Out of the fight (a monster at 0 HP). */
   out: boolean;
+  /** Took the Dodge action (a character's sheet; a monster's comes from the fight's tracking). */
+  dodging?: boolean;
   pc?: { character: Character & { ownerId: string }; play: PlayState; maxHp: number; resources: Resource[] };
   monster?: Monster;
 }
@@ -54,7 +56,7 @@ export interface Fighter {
 const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 
 export function pcFighter(token: MapToken, character: Character & { ownerId: string }): Fighter {
-  const { s, play, maxHp } = sheetOf(character);
+  const { s, play, maxHp, fx } = sheetOf(character);
   const conditions = activeConditions(play, maxHp);
   const attacks: FighterAttack[] = [];
   const saveActions: FighterSave[] = [];
@@ -94,6 +96,7 @@ export function pcFighter(token: MapToken, character: Character & { ownerId: str
       ...(s.damageReduction ? { reduction: { amount: s.damageReduction.amount, types: s.damageReduction.types } } : {}),
     },
     out: false,
+    dodging: fx.dodging,
     pc: { character, play, maxHp, resources: s.resources },
   };
 }

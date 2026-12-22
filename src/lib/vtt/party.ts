@@ -42,6 +42,8 @@ export function partyCard(c: Character & { ownerId: string }, ownerName: string)
     conditionIds: play.conditions,
     exhaustion: play.exhaustion,
     ...(play.concentration ? { concentration: play.concentration.name } : {}),
+    ...(play.concentration?.saves?.length ? { concentrationSave: play.concentration.saves[0] } : {}),
+    dodging: !!play.dodging,
     dead: play.dead,
     stable: play.stable,
     deathSaves: play.deathSaves,
@@ -51,7 +53,7 @@ export function partyCard(c: Character & { ownerId: string }, ownerName: string)
       const key = slotKey(k);
       return { key, level: k.level, count: k.count, used: Math.min(k.count, play.slotsUsed[key] ?? 0), ...(k.pact ? { pact: true } : {}) };
     }),
-    turn: { action: !!play.turn?.action, bonus: !!play.turn?.bonus, reaction: !!play.turn?.reaction },
+    turn: { action: !!play.turn?.action, bonus: !!play.turn?.bonus, reaction: !!play.turn?.reaction, dash: !!play.turn?.dash, disengage: !!play.turn?.disengage, deathSave: !!play.turn?.deathSave },
     movementLeft: movementLeft(play, s.speed),
     heroicInspiration: play.heroicInspiration,
     spells: castableSpells(input, level, s.featureSpells),

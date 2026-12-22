@@ -2,7 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { attack, saveEffect } from "@/app/campaigns/combatActions";
+import { CONDITIONS } from "@/lib/rules/conditions";
 import type { CombatMode } from "@/lib/vtt/combat";
+import { DURATIONS, DURATION_LABELS, type Duration } from "@/lib/vtt/timers";
 import type { MapView } from "@/lib/vtt/map";
 import type { Targeting } from "./TokenPanel";
 
@@ -38,6 +40,9 @@ export function TargetBar({
   const [advantage, setAdvantage] = useState<string[]>([]);
   // What a character's attack or effect takes in a fight (spells always take their casting time).
   const [use, setUse] = useState<"bonus" | "reaction">();
+  // A condition it also gives: on a hit, or to each creature that fails the save.
+  const [rider, setRider] = useState<{ condition: string; duration: Duration; repeat: boolean }>({ condition: "", duration: "removed", repeat: false });
+  const riderArg = rider.condition ? { condition: rider.condition, duration: rider.duration, ...(targeting.kind === "save" && rider.repeat ? { repeat: true } : {}) } : undefined;
   const actor = map.tokens.find((t) => t.id === (targeting.kind === "attack" ? targeting.attacker : targeting.source));
   const isPc = !!actor?.characterId;
   const [error, setError] = useState<string>();
@@ -105,6 +110,35 @@ export function TargetBar({
         </div>
       )}
 
+      {ready && (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          <span className="text-muted">{targeting.kind === "attack" ? "On a hit, also" : "On a failed save, also"}</span>
+          <select aria-label="Condition it also gives" value={rider.condition} onChange={(e) => setRider({ ...rider, condition: e.target.value })} className="rounded-md border border-border bg-surface px-2 py-1.5">
+            <option value="">no condition</option>
+            {CONDITIONS.filter((c) => c.id !== "exhaustion").map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {rider.condition && (
+            <select aria-label="How long it lasts" value={rider.duration} onChange={(e) => setRider({ ...rider, duration: e.target.value as Duration })} className="rounded-md border border-border bg-surface px-2 py-1.5">
+              {DURATIONS.map((d) => (
+                <option key={d} value={d}>
+                  {DURATION_LABELS[d]}
+                </option>
+              ))}
+            </select>
+          )}
+          {rider.condition && targeting.kind === "save" && (
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={rider.repeat} onChange={(e) => setRider({ ...rider, repeat: e.target.checked })} />
+              repeats the save at the end of each of its turns
+            </label>
+          )}
+        </div>
+      )}
+
       {isPc && ready && (
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="What it takes">
           <span className="mr-1 text-xs text-muted">Takes</span>
@@ -122,8 +156,8 @@ export function TargetBar({
         className="rounded-md bg-accent px-3 py-2 font-semibold text-background disabled:opacity-50"
         onClick={() =>
           targeting.kind === "attack"
-            ? go(() => attack(campaignId, { attacker: targeting.attacker, attack: targeting.attack, target, choice, cover, ignoreRange, use }))
-            : go(() => saveEffect(campaignId, { source: targeting.source, action: targeting.action, custom: targeting.custom, targets: targeting.targets, advantage: advantage.filter((a) => targeting.targets.includes(a)), use }))
+            ? go(() => attack(campaignId, { attacker: targeting.attacker, attack: targeting.attack, target, choice, cover, ignoreRange, use, onHit: riderArg }))
+            : go(() => saveEffect(campaignId, { source: targeting.source, action: targeting.action, custom: targeting.custom, targets: targeting.targets, advantage: advantage.filter((a) => targeting.targets.includes(a)), use, onFail: riderArg }))
         }
       >
         {pending ? "Rolling…" : targeting.kind === "attack" ? "Roll the attack" : "Roll the saves"}

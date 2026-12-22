@@ -101,6 +101,10 @@ export const playStateSchema = z.object({
       slotSpell: z.boolean().optional(),
       /** The spell cast this turn: its further attack rolls (more beams or rays) come with it. */
       cast: z.string().max(80).optional(),
+      /** Took the Disengage action: moving doesn't provoke Opportunity Attacks this turn. */
+      disengage: z.boolean().optional(),
+      /** Rolled this turn's Death Saving Throw. */
+      deathSave: z.boolean().optional(),
     })
     .optional(),
 });

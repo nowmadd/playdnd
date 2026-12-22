@@ -67,6 +67,9 @@ export interface PartyCard {
   conditionIds: string[];
   exhaustion: number;
   concentration?: string;
+  /** The DC of the Constitution save owed to keep Concentration after damage. */
+  concentrationSave?: number;
+  dodging: boolean;
   dead: boolean;
   stable: boolean;
   deathSaves: { successes: number; failures: number };
@@ -76,7 +79,7 @@ export interface PartyCard {
   /** Spell slots with how many are spent ("pact" for Pact Magic). */
   slots: { key: string; level: number; count: number; used: number; pact?: boolean }[];
   /** What's been used since the start of the character's turn. */
-  turn: { action: boolean; bonus: boolean; reaction: boolean };
+  turn: { action: boolean; bonus: boolean; reaction: boolean; dash: boolean; disengage: boolean; deathSave: boolean };
   movementLeft: number;
   heroicInspiration: boolean;
   /** Ability modifiers and saving throw bonuses (with proficiency marked), STR to CHA. */
@@ -94,6 +97,12 @@ export interface CombatView {
   currentTokenId?: string;
   /** Damage and healing waiting for the DM's Apply. */
   pending?: { id: string; at: string; title: string; targets: { tokenId: string; name: string; amount: number; heal?: boolean; crit?: boolean; lines: string[] }[] }[];
+  /** Conditions that end on their own (or with a save at the end of each turn). */
+  timers: { id: string; tokenId: string; condition: string; until: "start" | "end"; of: string; count: number | null; save?: { ability: string; dc: number } }[];
+  /** Opportunity Attacks the viewer may take (the DM sees all). */
+  prompts: { id: string; attacker: string; target: string; at: string }[];
+  /** Monsters' spent Recharge abilities and Legendary Actions (DM only). */
+  foes?: Record<string, { spent?: string[]; legendary?: number; lair?: boolean; dodging?: boolean }>;
   version: number;
 }
 

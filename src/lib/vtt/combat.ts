@@ -388,3 +388,20 @@ export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
 
 export const damagePartSchema = z.object({ dice: z.string().regex(/^\d{1,3}(d\d{1,3})?([+-]\d{1,3})?$/, "Damage like 2d6+3."), type: z.string().regex(/^[A-Z][a-z]{2,14}$/) });
 export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+
+/** A d20 Test for the table: Advantage or Disadvantage, and Halfling Luck (a 1 on a d20 is rerolled). */
+export function d20Roll(mod: number, mode: RollMode, rng: Rng, rerollOnes = false): RollResult {
+  const dice: Rng = rerollOnes
+    ? (sides) => {
+        const v = rng(sides);
+        return sides === 20 && v === 1 ? rng(20) : v;
+      }
+    : rng;
+  return rollExpression(`1d20${fmt(mod)}${mode === "advantage" ? " adv" : mode === "disadvantage" ? " dis" : ""}`, dice) as RollResult;
+}
+
+/** "(Recharge 5–6)" or "(Recharge 6)" in an action's name: the lowest d6 roll that recharges it. */
+export function rechargeOn(name: string): number | undefined {
+  const m = /\(Recharge (\d)(?:\s*[–-]\s*6)?\)/i.exec(name);
+  return m ? Number(m[1]) : undefined;
+}

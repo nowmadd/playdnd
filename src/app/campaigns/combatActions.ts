@@ -4,7 +4,8 @@ import { randomBytes, randomInt } from "node:crypto";
 import { z } from "zod";
 import { addEvent, getCampaign, setCombatMode } from "@/lib/campaigns";
 import { modifyPlay } from "@/lib/characters";
-import { beginCombat, endCombatRecord, getCombat, updateCombat, type PendingResult, type PendingTarget } from "@/lib/combatStore";
+import { beginCombat, endCombatRecord, getCombat, updateCombat, type FoeTrack, type PendingResult, type PendingTarget } from "@/lib/combatStore";
+import { DURATIONS, DURATION_LABELS, makeTimer, onTurnChange } from "@/lib/vtt/timers";
 import { addTokens, mapTokens, updateTokenWith } from "@/lib/maps";
 import { CONDITION_IDS, concentrate, emptyPlay, heal, rollInitiative, setTempHp, slotKey, spendSlot, startTurn, takeDamage, toggleCondition, type PlayState } from "@/lib/character/play";
 import { getMonster } from "@/lib/rules/monstersSrd";
@@ -23,6 +24,9 @@ import {
   advanceTurn,
   attackAtDistance,
   attackMode,
+  d20Roll,
+  rechargeOn,
+  saveSituation,
   damagePartSchema,
   damageTaken,
   fmt,
@@ -40,10 +44,21 @@ import { loadFight, type Fight } from "@/lib/vtt/fight";
 import type { Fighter } from "@/lib/vtt/fighters";
 import { SIZES, TOKEN_COLORS, freeSpot, type MapToken, type TokenSize } from "@/lib/vtt/map";
 import { sheetOf } from "@/lib/vtt/party";
+import { answerConcentration, rollConcentration, rollDeathSave, type ConcentrationResult } from "@/lib/vtt/saves";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 const rng = (sides: number) => randomInt(1, sides + 1);
 const fail = (error: string) => ({ ok: false as const, error });
+
+/** How long a condition lasts in a fight, and the save that can end it early. */
+const timerSchema = z.object({
+  duration: z.enum(DURATIONS).default("removed"),
+  save: z.object({ ability: z.enum(ABILITIES), dc: z.number().int().min(1).max(40) }).optional(),
+});
+type TimerChoice = z.infer<typeof timerSchema>;
+
+/** A condition an attack or effect also gives (on a hit, or on a failed save). */
+const riderSchema = timerSchema.extend({ condition: z.enum(CONDITION_IDS), repeat: z.boolean().optional() });
 
 async function session(campaignId: string, mapId?: string): Promise<{ fight: Fight; user: { id: string; name: string } } | { error: string }> {
   const user = await getCurrentUser();
@@ -299,7 +314,109 @@ export async function nextTurn(campaignId: string, back = false): Promise<Result
   });
   if (!saved) return fail("The turn already moved on.");
   await announceTurn(f, user, saved.order[saved.turn], saved.round);
+  if (!back) await turnChanged(f, user, c.order[c.turn]?.tokenId, saved.order[saved.turn]?.tokenId, saved.round);
   return { ok: true };
+}
+
+const conditionName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+
+/** Put a condition on or take it off: a character's sheet or a monster's token. Returns whether it changed. */
+async function setCondition(f: Fight, tokenId: string, condition: string, on: boolean): Promise<boolean> {
+  const fi = f.fighter(tokenId);
+  const id = z.enum(CONDITION_IDS).safeParse(condition);
+  if (!fi || !id.success) return false;
+  let changed = false;
+  if (fi.pc) {
+    await modifyPlay(fi.pc.character.ownerId, fi.pc.character.id, (p) => {
+      const play: PlayState = { ...emptyPlay(), ...p };
+      changed = play.conditions.includes(id.data) !== on;
+      return changed ? toggleCondition(play, id.data) : null;
+    });
+  } else {
+    await updateTokenWith(f.campaign.id, f.mapId, tokenId, (t) => {
+      const list = t.conditions ?? [];
+      changed = list.includes(id.data) !== on;
+      if (!changed) return null;
+      const next = on ? [...list, id.data] : list.filter((x) => x !== id.data);
+      return { ...t, conditions: next.length ? next : undefined };
+    });
+  }
+  return changed;
+}
+
+/**
+ * What happens between turns: conditions whose time ran out end, creatures repeat their saves at the
+ * end of their turn, a monster's spent Recharge abilities roll to come back and its Legendary Actions
+ * return, Opportunity Attack prompts lapse, and a dying character rolls a Death Saving Throw.
+ */
+async function turnChanged(f: Fight, user: { id: string; name: string }, ended: string | undefined, started: string | undefined, round: number) {
+  const c = await getCombat(f.campaign.id);
+  if (!c) return;
+  const manual = f.campaign.combatMode === "manual";
+  const hiddenOf = (id: string) => !!f.fighter(id)?.token.hidden;
+  const { keep, expired, saves } = onTurnChange(c.timers, ended, started);
+  const gone = new Set(expired.map((t) => t.id));
+  for (const t of expired) {
+    if (await setCondition(f, t.tokenId, t.condition, false)) await post(f, user, `${f.fighter(t.tokenId)?.name ?? "Someone"} is no longer ${conditionName(t.condition)}: its time ran out.`, { dmOnly: hiddenOf(t.tokenId) });
+  }
+  for (const t of saves) {
+    const fi = f.fighter(t.tokenId);
+    if (!fi || !t.save) continue;
+    const what = `DC ${t.save.dc} ${ABILITY_NAMES[t.save.ability]} save to end ${conditionName(t.condition)}`;
+    if (manual) {
+      await post(f, user, `${fi.name} repeats the ${what} (end of its turn).`, { dmOnly: hiddenOf(t.tokenId) });
+      continue;
+    }
+    const sit = saveSituation(t.save.ability, fi.conditions);
+    const roll = sit.autoFail ? undefined : d20Roll(fi.saves[t.save.ability], sit.mode, rng, !!fi.pc && sheetOf(fi.pc.character, fi.pc.play).s.rerollOnes);
+    const success = !!roll && roll.total >= t.save.dc;
+    if (success) {
+      gone.add(t.id);
+      for (const other of keep) if (other.tokenId === t.tokenId && other.condition === t.condition) gone.add(other.id);
+      await setCondition(f, t.tokenId, t.condition, false);
+    }
+    await post(f, user, `${fi.name} repeats the ${what}: ${roll ? roll.total : "automatic failure"}. ${success ? `No longer ${conditionName(t.condition)}.` : `Still ${conditionName(t.condition)}.`}`, { rolls: roll ? rollsOf(`${ABILITY_NAMES[t.save.ability]} save`, roll) : [], dmOnly: hiddenOf(t.tokenId) });
+  }
+  // A monster's turn starts: Recharge rolls (a d6 for each spent ability) and its Legendary Actions return.
+  const fs = started ? f.fighter(started) : undefined;
+  const track = started ? c.foes[started] : undefined;
+  let foeNext: FoeTrack | undefined;
+  if (fs?.monster && track) {
+    const still: string[] = [];
+    const parts: string[] = [];
+    const rolls: { label: string; roll: RollResult }[] = [];
+    for (const name of track.spent ?? []) {
+      if (manual) {
+        still.push(name);
+        parts.push(`roll ${name}`);
+        continue;
+      }
+      const need = rechargeOn(name) ?? 6;
+      const roll = rollExpression("1d6", rng) as RollResult;
+      rolls.push({ label: `Recharge ${name}`, roll });
+      if (roll.total >= need) parts.push(`${name} recharges (${roll.total})`);
+      else {
+        still.push(name);
+        parts.push(`${name} doesn't recharge (${roll.total})`);
+      }
+    }
+    foeNext = { ...(still.length ? { spent: still } : {}), ...(track.lair ? { lair: true } : {}) };
+    if (parts.length) await post(f, user, `${fs.name}: ${parts.join(", ")}.`, { rolls, dmOnly: true });
+  }
+  await updateCombat(f.campaign.id, (now) => ({
+    ...now,
+    // Timers added meanwhile stay; the ones that ran on take their new counts.
+    timers: [...keep.filter((t) => !gone.has(t.id)), ...now.timers.filter((t) => !c.timers.some((o) => o.id === t.id))],
+    prompts: [],
+    foes: foeNext && started ? { ...now.foes, [started]: foeNext } : now.foes,
+  }));
+  // A dying character rolls a Death Saving Throw at the start of its turn (the app rolls it unless by hand).
+  const pc = fs?.pc;
+  if (pc && !manual) {
+    const { maxHp } = sheetOf(pc.character, pc.play);
+    const p = pc.play;
+    if (!p.dead && !p.stable && (p.hp ?? maxHp) <= 0) await rollDeathFor(f.campaign.id, user, pc.character.ownerId, pc.character.id, { myTurn: true, round }, true);
+  }
 }
 
 export async function toggleReaction(campaignId: string, tokenId: string): Promise<Result> {
@@ -321,7 +438,11 @@ const sheetSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("slot"), characterId: z.string().max(40), key: z.string().max(8), delta: z.union([z.literal(1), z.literal(-1)]) }),
   z.object({ op: z.literal("turn"), characterId: z.string().max(40), flag: z.enum(["action", "bonus", "reaction"]) }),
   z.object({ op: z.literal("inspiration"), characterId: z.string().max(40) }),
+  /** Dash, Disengage or Dodge: each takes the Action. */
+  z.object({ op: z.literal("act"), characterId: z.string().max(40), act: z.enum(["dash", "disengage", "dodge"]) }),
 ]);
+
+const ACT_TEXT = { dash: "takes the Dash action (double movement this turn)", disengage: "takes the Disengage action (no Opportunity Attacks this turn)", dodge: "takes the Dodge action (attacks against them have Disadvantage until their next turn)" } as const;
 
 /** The player whose character it is (or the DM) may change it from the table. */
 async function sheetAccess(campaignId: string, characterId: string) {
@@ -347,8 +468,17 @@ export async function changeSheet(campaignId: string, raw: unknown): Promise<Res
   let reaction: boolean | undefined;
   // In a fight a player marks an Action or Bonus Action only on their turn, and each once (the DM may fix anything).
   const spot = access.campaign.dm.userId === access.user.id ? undefined : await fightSpot(campaign.id, o.characterId);
+  let charName = "";
   const after = await guardedModify(member.userId, o.characterId, spot, (play, c) => {
+    charName = c.name;
     if (o.op === "inspiration") return { ...play, heroicInspiration: !play.heroicInspiration };
+    if (o.op === "act") {
+      if (play.turn?.action) return { error: "You've already used your Action this turn." };
+      const spent = spot ? unwrap(spendTurn(play, "action", spot)) : { ...play, turn: { ...play.turn, action: true } };
+      if ("error" in spent) return spent;
+      if (o.act === "dodge") return { ...spent, dodging: true };
+      return { ...spent, turn: { ...spent.turn, [o.act]: true } };
+    }
     if (o.op === "turn") {
       const on = !play.turn?.[o.flag];
       if (o.flag === "reaction") reaction = on;
@@ -359,6 +489,7 @@ export async function changeSheet(campaignId: string, raw: unknown): Promise<Res
     return slot ? spendSlot(play, o.key, slot.count, o.delta) : { error: "You don't have that spell slot." };
   });
   if ("error" in after) return fail(after.error);
+  if (o.op === "act") await addEvent(campaign.id, { userId: access.user.id, name: access.user.name, kind: "system", text: `${charName} ${ACT_TEXT[o.act]}.` });
   // Keep the combat tracker's Reaction in step.
   if (reaction !== undefined) {
     const combat = await getCombat(campaign.id);
@@ -369,23 +500,108 @@ export async function changeSheet(campaignId: string, raw: unknown): Promise<Res
   return { ok: true };
 }
 
+// ---- Concentration and Death Saving Throws --------------------------------------------------
+
+const rollsOf = (label: string, roll: RollResult) => [{ label, roll }];
+
+/** Roll the Constitution save(s) owed to keep Concentration, or answer them by hand ("kept" or "lost"). */
+export async function concentrationCheck(campaignId: string, characterId: string, answer: "roll" | "kept" | "lost" = "roll"): Promise<Result<{ text: string }>> {
+  const a = z.enum(["roll", "kept", "lost"]).safeParse(answer);
+  if (!a.success) return fail("Pick roll, kept or lost.");
+  const access = await sheetAccess(campaignId, String(characterId));
+  if ("error" in access) return fail(access.error!);
+  let r: ConcentrationResult | null = null;
+  let name = "";
+  const after = await modifyPlay(access.ownerId, String(characterId), (p, c) => {
+    const play: PlayState = { ...emptyPlay(), ...p };
+    if (!play.concentration?.saves?.length) return null;
+    name = c.name;
+    if (a.data !== "roll") return answerConcentration(play, a.data === "kept");
+    r = rollConcentration(sheetOf(c, play).s, play, rng);
+    return r?.play ?? null;
+  });
+  if (!after || !name) return fail("No Concentration save is owed.");
+  const res = r as ConcentrationResult | null;
+  const event = { userId: access.user.id, name: access.user.name };
+  let text: string;
+  if (!res) text = `${name} ${a.data === "kept" ? "keeps" : "loses"} Concentration${a.data === "lost" ? "." : " (rolled at the table)."}`;
+  else if (res.unbreakable) text = `${name} keeps Concentration on ${res.name}: damage can't break it.`;
+  else text = `${name}'s Concentration on ${res.name}: ${res.checks.map((x) => `Constitution save ${x.roll.total} vs DC ${x.dc}`).join(", ")}. ${res.checks.some((x) => !x.success) ? "Concentration ends." : "Kept."}`;
+  await addEvent(access.campaign.id, { ...event, kind: res?.checks.length ? "roll" : "system", text, ...(res?.checks.length ? { rolls: res.checks.map((x) => ({ label: `Concentration (DC ${x.dc})`, roll: x.roll })) } : {}) });
+  return { ok: true, text };
+}
+
+const DEATH_WORDS = { success: "a success", failure: "a failure", "two failures": "two failures (a natural 1)", "regains 1 HP": "a 20: regains 1 HP and is back up!", stable: "a third success: Stable", dies: "the third failure: dies" } as const;
+
+/**
+ * A Death Saving Throw at 0 HP. In a fight a player rolls on their own turn, once per turn; the DM
+ * may roll any time. In the rolling modes the app rolls it when the character's turn starts.
+ */
+export async function deathSaveRoll(campaignId: string, characterId: string): Promise<Result<{ text: string }>> {
+  const access = await sheetAccess(campaignId, String(characterId));
+  if ("error" in access) return fail(access.error!);
+  const isDm = access.campaign.dm.userId === access.user.id;
+  const spot = await fightSpot(access.campaign.id, String(characterId));
+  const text = await rollDeathFor(access.campaign.id, { id: access.user.id, name: access.user.name }, access.ownerId, String(characterId), spot, isDm);
+  return "error" in text ? fail(text.error) : { ok: true, text: text.text };
+}
+
+async function rollDeathFor(campaignId: string, user: { id: string; name: string }, ownerId: string, characterId: string, spot: FightSpot | undefined, isDm: boolean): Promise<{ text: string } | { error: string }> {
+  let error = "";
+  let res: ReturnType<typeof rollDeathSave> | null = null;
+  let name = "";
+  await modifyPlay(ownerId, characterId, (p, c) => {
+    error = "";
+    const play: PlayState = { ...emptyPlay(), ...p };
+    const { s, maxHp } = sheetOf(c, play);
+    name = c.name;
+    if (play.dead) return (error = `${c.name} is dead.`), null;
+    if (play.stable || (play.hp ?? maxHp) > 0) return (error = `${c.name} isn't dying.`), null;
+    if (spot && !isDm) {
+      if (!spot.myTurn) return (error = "Roll your Death Saving Throw at the start of your turn."), null;
+      if (play.turn?.deathSave) return (error = "You've already rolled your Death Saving Throw this turn."), null;
+    }
+    res = rollDeathSave(s, play, maxHp, rng);
+    return spot ? { ...res.play, turn: { ...res.play.turn, deathSave: true } } : res.play;
+  });
+  const r = res as ReturnType<typeof rollDeathSave> | null;
+  if (!r) return { error: error || "Couldn't update the sheet." };
+  const tally = r.outcome === "success" || r.outcome === "failure" || r.outcome === "two failures" ? ` (${r.play.deathSaves.successes} ✓ · ${r.play.deathSaves.failures} ✗)` : "";
+  const text = `${name} rolls a Death Saving Throw: ${r.roll.total}${r.counts !== r.roll.total ? ` (counts as ${r.counts})` : ""}, ${DEATH_WORDS[r.outcome]}${tally}.`;
+  await addEvent(campaignId, { userId: user.id, name: user.name, kind: "roll", text, rolls: rollsOf("Death Saving Throw", r.roll) });
+  return { text };
+}
+
 // ---- Damage and healing ---------------------------------------------------------------------
 
 /** Apply damage, healing or Temporary HP to a token: a character's sheet, or a monster's HP. */
-async function applyTo(f: Fight, t: PendingTarget | { tokenId: string; name: string; amount: number; heal?: boolean; temp?: boolean; crit?: boolean }): Promise<{ ok: boolean; down?: boolean; error?: string }> {
+async function applyTo(f: Fight, user: { id: string; name: string }, t: PendingTarget | { tokenId: string; name: string; amount: number; heal?: boolean; temp?: boolean; crit?: boolean }): Promise<{ ok: boolean; down?: boolean; error?: string; afterwards?: () => Promise<unknown> }> {
   const fi = f.fighter(t.tokenId);
   if (!fi) return { ok: false, error: "That token is gone." };
   const temp = "temp" in t && t.temp;
   if (fi.pc) {
     const { character } = fi.pc;
+    // Damage while concentrating calls for a Constitution save: the app rolls it unless combat is by hand.
+    let held: ConcentrationResult | null = null;
     const after = await modifyPlay(character.ownerId, character.id, (p, c) => {
       const play: PlayState = { ...emptyPlay(), ...p };
-      const { maxHp } = sheetOf(c, play);
+      const { maxHp, s } = sheetOf(c, play);
       if (temp) return setTempHp(play, Math.max(play.tempHp, t.amount));
-      return t.heal ? heal(play, t.amount, maxHp) : takeDamage(play, t.amount, maxHp, !!t.crit);
+      if (t.heal) return heal(play, t.amount, maxHp);
+      const hurt = takeDamage(play, t.amount, maxHp, !!t.crit);
+      held = f.campaign.combatMode === "manual" ? null : rollConcentration(s, hurt, rng);
+      return held?.play ?? hurt;
     });
     if (!after) return { ok: false, error: `Couldn't update ${fi.name}'s sheet.` };
-    return { ok: true, down: after.hp === 0 || after.dead };
+    const r = held as ConcentrationResult | null;
+    const owed = after.concentration?.saves?.[0];
+    // Posted after the damage line by the caller.
+    const afterwards = r
+      ? () => postConcentration(f, user, fi, r)
+      : owed
+        ? () => post(f, user, `${fi.name} must make a DC ${owed} Constitution save to keep Concentration on ${after.concentration!.name}.`, { dmOnly: !!fi.token.hidden })
+        : undefined;
+    return { ok: true, down: after.hp === 0 || after.dead, afterwards };
   }
   let down = false;
   const saved = await updateTokenWith(f.campaign.id, f.mapId, t.tokenId, (tok) => {
@@ -402,6 +618,13 @@ async function applyTo(f: Fight, t: PendingTarget | { tokenId: string; name: str
   return { ok: true, down };
 }
 
+async function postConcentration(f: Fight, user: { id: string; name: string }, fi: Fighter, r: ConcentrationResult) {
+  if (r.unbreakable) return post(f, user, `${fi.name} keeps Concentration on ${r.name}: damage can't break it.`, { dmOnly: !!fi.token.hidden });
+  const lost = r.checks.some((x) => !x.success);
+  const text = `${fi.name}'s Concentration on ${r.name}: ${r.checks.map((x) => `Constitution save ${x.roll.total} vs DC ${x.dc}`).join(", ")}. ${lost ? "Concentration ends." : "Kept."}`;
+  await post(f, user, text, { rolls: r.checks.map((x) => ({ label: `Concentration (DC ${x.dc})`, roll: x.roll })), dmOnly: !!fi.token.hidden });
+}
+
 const hpSchema = z.object({ tokenId: z.string().max(40), kind: z.enum(["damage", "heal", "temp"]), amount: z.number().int().min(0).max(10000) });
 
 /** Change HP by hand (every mode): the DM for anyone, a player for their own character. */
@@ -415,10 +638,11 @@ export async function adjustHp(campaignId: string, raw: unknown): Promise<Result
   const t = f.map.tokens.find((x) => x.id === tokenId);
   if (!controls(f, t)) return fail("Only the DM can change other creatures' Hit Points.");
   const fi = f.fighter(tokenId)!;
-  const r = await applyTo(f, { tokenId, name: fi.name, amount, heal: kind === "heal", temp: kind === "temp" });
+  const r = await applyTo(f, user, { tokenId, name: fi.name, amount, heal: kind === "heal", temp: kind === "temp" });
   if (!r.ok) return fail(r.error ?? "That didn't work.");
   const what = kind === "heal" ? `regains ${amount} HP` : kind === "temp" ? `gets ${amount} Temporary HP` : `takes ${amount} damage`;
   await post(f, user, `${fi.name} ${what}${r.down ? fi.pc ? " and drops to 0 HP!" : " and is down!" : "."}`, { dmOnly: !!t?.hidden });
+  await r.afterwards?.();
   return { ok: true };
 }
 
@@ -428,12 +652,15 @@ async function deliver(f: Fight, user: { id: string; name: string }, title: stri
   if (!real.length) return [];
   if (f.campaign.combatMode === "auto" || !f.combat) {
     const lines: string[] = [];
+    const after: (() => Promise<unknown>)[] = [];
     for (const t of real) {
-      const r = await applyTo(f, t);
+      const r = await applyTo(f, user, t);
       if (r.ok && r.down) lines.push(`${t.name} ${f.fighter(t.tokenId)?.pc ? "drops to 0 HP!" : "is down!"}`);
       if (!r.ok && r.error) lines.push(r.error);
+      if (r.afterwards) after.push(r.afterwards);
     }
     if (lines.length) await post(f, user, lines.join(" "), { dmOnly: hidden });
+    for (const then of after) await then();
     return lines;
   }
   const pending: PendingResult = { id: randomBytes(6).toString("hex"), at: new Date().toISOString(), title, targets: real };
@@ -458,14 +685,17 @@ export async function applyPending(campaignId: string, raw: unknown): Promise<Re
   });
   if (!saved || !taken) return fail("That result was already handled.");
   const lines: string[] = [];
+  const after: (() => Promise<unknown>)[] = [];
   for (const t of taken.targets) {
     const amount = parsed.data.amounts?.[t.tokenId] ?? t.amount;
     if (!amount) continue;
-    const r = await applyTo(f, { ...t, amount });
+    const r = await applyTo(f, user, { ...t, amount });
+    if (r.afterwards) after.push(r.afterwards);
     lines.push(r.ok ? `${t.name} ${t.heal ? `regains ${amount} HP` : `takes ${amount} damage`}${r.down ? (f.fighter(t.tokenId)?.pc ? " and drops to 0 HP!" : " and is down!") : ""}` : (r.error ?? `${t.name}: not applied`));
   }
   const hidden = taken.targets.every((t) => f.map.tokens.find((x) => x.id === t.tokenId)?.hidden);
   if (lines.length) await post(f, user, `${lines.join(". ")}.`, { dmOnly: hidden });
+  for (const then of after) await then();
   return { ok: true };
 }
 
@@ -488,7 +718,12 @@ const attackSchema = z.object({
   ignoreRange: z.boolean().default(false),
   /** What the attack takes in a fight: the Attack action unless a Bonus Action or Reaction is picked. */
   use: z.enum(["action", "bonus", "reaction"]).optional(),
+  /** A condition the attack also gives on a hit (Grappled, Prone, Poisoned…). */
+  onHit: riderSchema.optional(),
 });
+
+/** Dodging, while it can act and move. */
+const dodgingIn = (f: Fight, x: Fighter) => (x.pc ? !!x.dodging : !!f.combat?.foes[x.token.id]?.dodging && !incapacitated(x.conditions));
 
 const unwrap = (d: { play: PlayState } | { error: string }) => ("error" in d ? d : d.play);
 const spellNamed = (name: string) => SPELLS.find((s) => s.name === name);
@@ -538,11 +773,18 @@ export async function attack(campaignId: string, raw: unknown): Promise<Result<{
     if (!o.ignoreRange) return fail(how.error);
     how = { kind: weapon.reach.reach !== undefined ? "melee" : "ranged" };
   }
-  const refused = await chargeTurn(f, a, { kind: "weapon", name: weapon.name, spell: !!spellNamed(weapon.name) }, o.use);
+  const refused = (await chargeTurn(f, a, { kind: "weapon", name: weapon.name, spell: !!spellNamed(weapon.name) }, o.use)) ?? (await chargeFoe(f, a, weapon.name));
   if (refused) return fail(refused);
+  // An attack off its own turn is a Reaction (an Opportunity Attack), unless it's a Legendary Action.
+  const offTurn = !!f.combat && f.combat.round > 0 && f.combat.order.some((e) => e.tokenId === a.token.id) && f.combat.order[f.combat.turn]?.tokenId !== a.token.id;
+  const legendary = a.monster?.rolls?.find((x) => x.name === weapon.name)?.section === "legendary";
+  await usedReaction(f, a, d, o.use === "reaction" || (offTurn && !legendary));
   // A ranged attacker next to an enemy that can act has Disadvantage.
   const enemyAdjacent = how.kind === "ranged" && [...f.fighters.values()].some((x) => x.side !== a.side && !x.out && !x.token.hidden && x.token.id !== a.token.id && tokenDistance(a.token, x.token) <= 5 && !incapacitated(x.conditions));
-  const sit = attackMode({ attacker: a.conditions, target: d.conditions, kind: how.kind, feet, long: "long" in how ? how.long : false, enemyAdjacent, extra: o.choice ? { [o.choice]: "chosen" } : undefined });
+  // Attacks against a creature taking the Dodge action have Disadvantage, unless it can't see the attacker.
+  const dodge = dodgingIn(f, d) && !a.token.hidden;
+  const extra = { ...(o.choice ? { [o.choice]: "chosen" } : {}), ...(dodge ? { disadvantage: o.choice === "disadvantage" ? "chosen; target is Dodging" : "target is Dodging" } : {}) };
+  const sit = attackMode({ attacker: a.conditions, target: d.conditions, kind: how.kind, feet, long: "long" in how ? how.long : false, enemyAdjacent, extra });
   const r = resolveAttack({ bonus: weapon.bonus, ac: d.ac, cover: o.cover, mode: sit.mode, autoCrit: sit.autoCrit, critFrom: weapon.critFrom, damage: weapon.damage, conditional: weapon.conditional, rng });
   const taken = r.hit ? damageTaken(r.damage, d.defenses, true) : { total: 0, lines: [] };
   const acText = d.pc ? ` vs AC ${d.ac + o.cover}` : o.cover ? ` (cover +${o.cover})` : "";
@@ -555,7 +797,37 @@ export async function attack(campaignId: string, raw: unknown): Promise<Result<{
   const waiting = r.hit && taken.total > 0 && f.campaign.combatMode === "confirm" && f.combat ? " Waiting for the DM to apply the damage." : "";
   await post(f, user, summary + waiting, { rolls, dmOnly: hidden });
   if (r.hit) await deliver(f, user, `${a.name} → ${d.name} (${weapon.name}${r.crit ? ", critical" : ""})`, [{ tokenId: d.token.id, name: d.name, amount: taken.total, crit: r.crit, lines: taken.lines }], hidden);
+  if (r.hit && o.onHit) await applyRider(f, user, d, o.onHit, hidden);
   return { ok: true, summary };
+}
+
+/**
+ * An attack made with a Reaction (an Opportunity Attack) marks the Reaction used in the tracker; any
+ * attack on the creature that provoked answers its Opportunity Attack prompt.
+ */
+async function usedReaction(f: Fight, a: Fighter, d: Fighter, reacting: boolean) {
+  const c = f.combat;
+  if (!c) return;
+  const answered = c.prompts.some((p) => p.attacker === a.token.id && p.target === d.token.id);
+  if (!reacting && !answered) return;
+  await updateCombat(f.campaign.id, (now) => ({
+    ...now,
+    order: now.order.map((e) => (e.tokenId === a.token.id ? { ...e, reaction: true } : e)),
+    // With its Reaction spent it can't take another Opportunity Attack before its turn.
+    prompts: now.prompts.filter((p) => p.attacker !== a.token.id),
+  }));
+  if (a.pc) await modifyPlay(a.pc.character.ownerId, a.pc.character.id, (p) => ({ ...emptyPlay(), ...p, turn: { ...p?.turn, reaction: true } }));
+}
+
+/** Let an Opportunity Attack go by. */
+export async function dismissPrompt(campaignId: string, id: string): Promise<Result> {
+  const s = await session(campaignId);
+  if ("error" in s) return fail(s.error);
+  const p = s.fight.combat?.prompts.find((x) => x.id === id);
+  if (!p) return { ok: true };
+  if (!controls(s.fight, s.fight.map.tokens.find((t) => t.id === p.attacker))) return fail("That isn't yours to answer.");
+  await updateCombat(s.fight.campaign.id, (c) => ({ ...c, prompts: c.prompts.filter((x) => x.id !== id) }));
+  return { ok: true };
 }
 
 // ---- Saving throws --------------------------------------------------------------------------
@@ -569,6 +841,8 @@ const saveSchema = z.object({
   targets: z.array(z.string().max(40)).min(1).max(40),
   advantage: z.array(z.string().max(40)).max(40).default([]),
   use: z.enum(["action", "bonus", "reaction"]).optional(),
+  /** A condition each creature that fails also gets. */
+  onFail: riderSchema.optional(),
 });
 
 /** Everyone targeted makes a saving throw; damage is rolled once (half on a success when the effect says so). */
@@ -593,7 +867,7 @@ export async function saveEffect(campaignId: string, raw: unknown): Promise<Resu
   });
   if (!targets.length) return fail("Pick at least one target still in the fight.");
   if (src) {
-    const refused = await chargeTurn(f, src, { kind: "effect", name: effect.name, spell: !o.custom && !!spellNamed(effect.name) }, o.use);
+    const refused = (await chargeTurn(f, src, { kind: "effect", name: effect.name, spell: !o.custom && !!spellNamed(effect.name) }, o.use)) ?? (o.custom ? undefined : await chargeFoe(f, src, effect.name));
     if (refused) return fail(refused);
   }
   const adv = new Set(o.advantage);
@@ -602,7 +876,8 @@ export async function saveEffect(campaignId: string, raw: unknown): Promise<Resu
     dc: effect.dc,
     damage: effect.damage,
     half: effect.half,
-    targets: targets.map((t) => ({ tokenId: t.token.id, name: t.name, mod: t.saves[effect!.ability], conditions: t.conditions, advantage: adv.has(t.token.id), defenses: t.defenses })),
+    // Dodging gives Advantage on Dexterity saves.
+    targets: targets.map((t) => ({ tokenId: t.token.id, name: t.name, mod: t.saves[effect!.ability], conditions: t.conditions, advantage: adv.has(t.token.id) || (effect!.ability === "dex" && dodgingIn(f, t)), defenses: t.defenses })),
     rng,
   });
   const who = src ? `${src.name}: ` : "";
@@ -620,6 +895,9 @@ export async function saveEffect(campaignId: string, raw: unknown): Promise<Resu
     res.outcomes.map((x) => ({ tokenId: x.tokenId, name: x.name, amount: x.damage, lines: x.lines })),
     hidden,
   );
+  // "Repeat the save": the same ability and DC at the end of each of its turns.
+  const rider = o.onFail && (o.onFail.repeat ? { ...o.onFail, save: { ability: effect.ability, dc: effect.dc } } : o.onFail);
+  if (rider) for (const x of res.outcomes) if (!x.success) await applyRider(f, user, f.fighter(x.tokenId)!, rider, hidden);
   return { ok: true, summary };
 }
 
@@ -676,9 +954,11 @@ export async function setTokenStats(campaignId: string, raw: unknown): Promise<R
 }
 
 /** Turn a condition on or off: on a character's sheet, or on a monster's token. */
-export async function toggleTokenCondition(campaignId: string, tokenId: string, condition: string): Promise<Result> {
+export async function toggleTokenCondition(campaignId: string, tokenId: string, condition: string, rawTimer?: unknown): Promise<Result> {
   const c = z.enum(CONDITION_IDS).safeParse(condition);
   if (!c.success) return fail("That isn't a condition.");
+  const timer = rawTimer === undefined ? undefined : timerSchema.safeParse(rawTimer);
+  if (timer && !timer.success) return fail("Pick how long it lasts.");
   const s = await session(campaignId);
   if ("error" in s) return fail(s.error);
   const { fight: f, user } = s;
@@ -698,9 +978,90 @@ export async function toggleTokenCondition(campaignId: string, tokenId: string, 
     });
     if (!saved) return fail("That token is gone.");
   }
-  const name = c.data.charAt(0).toUpperCase() + c.data.slice(1);
-  await post(f, user, `${fi.name} ${on ? "is now" : "is no longer"} ${name}.`, { dmOnly: !!fi.token.hidden });
+  const label = on ? await addTimer(f, tokenId, c.data, timer?.data) : (await dropTimers(f, tokenId, c.data), "");
+  await post(f, user, `${fi.name} ${on ? "is now" : "is no longer"} ${conditionName(c.data)}${label}.`, { dmOnly: !!fi.token.hidden });
   return { ok: true };
+}
+
+/** Start a condition's clock in a fight; returns the words for the log (" (until …)"). */
+async function addTimer(f: Fight, tokenId: string, condition: string, choice: TimerChoice | undefined): Promise<string> {
+  if (!choice || !f.combat || f.combat.round < 1) return "";
+  const current = f.combat.order[f.combat.turn]?.tokenId;
+  const t = makeTimer(randomBytes(5).toString("hex"), tokenId, condition, choice.duration, current, choice.save);
+  if (!t) return "";
+  await updateCombat(f.campaign.id, (c) => ({ ...c, timers: [...c.timers.filter((x) => !(x.tokenId === tokenId && x.condition === condition)), t] }));
+  const parts = [...(choice.duration !== "removed" ? [DURATION_LABELS[choice.duration].toLowerCase()] : []), ...(choice.save ? [`DC ${choice.save.dc} ${ABILITY_NAMES[choice.save.ability]} save at the end of each of its turns`] : [])];
+  return parts.length ? ` (${parts.join("; ")})` : "";
+}
+
+async function dropTimers(f: Fight, tokenId: string, condition: string) {
+  if (!f.combat?.timers.some((t) => t.tokenId === tokenId && t.condition === condition)) return;
+  await updateCombat(f.campaign.id, (c) => ({ ...c, timers: c.timers.filter((t) => !(t.tokenId === tokenId && t.condition === condition)) }));
+}
+
+async function applyRider(f: Fight, user: { id: string; name: string }, target: Fighter, rider: z.infer<typeof riderSchema>, hidden: boolean) {
+  if (target.out) return;
+  if (!(await setCondition(f, target.token.id, rider.condition, true))) return;
+  const label = await addTimer(f, target.token.id, rider.condition, rider);
+  await post(f, user, `${target.name} is now ${conditionName(rider.condition)}${label}.`, { dmOnly: hidden });
+}
+
+/**
+ * A monster's limited actions in a fight: a Recharge ability can't be used again until it recharges,
+ * and Legendary Actions come only after another creature's turn, as many as its uses allow.
+ */
+async function chargeFoe(f: Fight, fi: Fighter, actionName: string): Promise<string | undefined> {
+  const m = fi.monster;
+  const c = f.combat;
+  if (!m || !c || c.round < 1 || !c.order.some((e) => e.tokenId === fi.token.id)) return undefined;
+  const recharge = rechargeOn(actionName) !== undefined;
+  const legendary = m.rolls?.find((r) => r.name === actionName)?.section === "legendary";
+  if (!recharge && !legendary) return undefined;
+  let error: string | undefined;
+  await updateCombat(f.campaign.id, (now) => {
+    error = undefined;
+    const track = now.foes[fi.token.id] ?? {};
+    const next: FoeTrack = { ...track };
+    if (recharge) {
+      if (track.spent?.includes(actionName)) return (error = `${actionName} hasn't recharged yet. It rolls at the start of ${fi.name}'s turn (the DM can mark it ready on the token).`), null;
+      next.spent = [...(track.spent ?? []), actionName];
+    }
+    if (legendary) {
+      if (now.order[now.turn]?.tokenId === fi.token.id) return (error = "Legendary Actions are taken right after another creature's turn, not on its own."), null;
+      const max = legendaryMax(m, track);
+      if ((track.legendary ?? 0) >= max) return (error = `${fi.name} has used all ${max} Legendary Actions until its next turn.`), null;
+      const once = /can.t take this action again/i.test(m.legendary?.find((e) => e.name === actionName)?.text ?? "");
+      if (once && track.legendaryTaken?.includes(actionName)) return (error = `${fi.name} can't take ${actionName} again until the start of its next turn.`), null;
+      next.legendary = (track.legendary ?? 0) + 1;
+      if (once) next.legendaryTaken = [...(track.legendaryTaken ?? []), actionName];
+    }
+    return { ...now, foes: { ...now.foes, [fi.token.id]: next } };
+  });
+  return error;
+}
+
+const legendaryMax = (m: { legendaryUses?: { uses: number; lair?: number } }, track: FoeTrack) => (track.lair ? (m.legendaryUses?.lair ?? m.legendaryUses?.uses) : m.legendaryUses?.uses) ?? 3;
+
+const foeSchema = z.object({ tokenId: z.string().max(40), ready: z.string().max(80).optional(), spend: z.string().max(80).optional(), legendary: z.number().int().min(0).max(10).optional(), lair: z.boolean().optional(), dodging: z.boolean().optional() });
+
+/** The DM fixes a monster's tracking: mark a Recharge ability ready or spent, set Legendary Actions used, in its lair. */
+export async function setFoeTrack(campaignId: string, raw: unknown): Promise<Result> {
+  const parsed = foeSchema.safeParse(raw);
+  if (!parsed.success) return fail("That change isn't valid.");
+  const s = await session(campaignId);
+  if ("error" in s) return fail(s.error);
+  if (!s.fight.isDm) return fail("Only the DM tracks monsters.");
+  const o = parsed.data;
+  const saved = await updateCombat(s.fight.campaign.id, (c) => {
+    const t: FoeTrack = { ...c.foes[o.tokenId] };
+    if (o.ready) t.spent = (t.spent ?? []).filter((x) => x !== o.ready);
+    if (o.spend && !t.spent?.includes(o.spend)) t.spent = [...(t.spent ?? []), o.spend];
+    if (o.legendary !== undefined) t.legendary = o.legendary;
+    if (o.lair !== undefined) t.lair = o.lair || undefined;
+    if (o.dodging !== undefined) t.dodging = o.dodging || undefined;
+    return { ...c, foes: { ...c.foes, [o.tokenId]: t } };
+  });
+  return saved ? { ok: true } : fail("There's no fight going on.");
 }
 
 /** A d20 roll for a monster (ability check or save) from its stat block, by the DM. */

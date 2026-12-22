@@ -8,6 +8,7 @@ import { inputClass } from "@/components/wizard/ui";
 import { POLL_MS, type CampaignView, type PartyCard, type TableEvent } from "@/lib/vtt/table";
 import type { TableState } from "@/lib/vtt/load";
 import { CombatPanel, PendingList } from "./CombatPanel";
+import { OpportunityList } from "./OpportunityList";
 import { DiceTray, rollsOf, useDiceSetting } from "./DiceTray";
 import { MapBoard } from "./MapBoard";
 import { MapBar, centerOf, rememberCenter } from "./MapTools";
@@ -183,6 +184,8 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
   const myToken = myCard ? map?.tokens.find((t) => t.characterId === myCard.characterId) : undefined;
   const myTurn = !!myToken && fight?.currentTokenId === myToken.id;
   const bottomBusy = !!(token || targeting || notice || mapError);
+  // Opportunity Attacks for monsters and NPCs (a character's player answers on their own sheet).
+  const dmPrompts = isDm && combat ? combat.prompts.filter((p) => !map?.tokens.find((t) => t.id === p.attacker)?.characterId) : [];
   const showMySheet = !!myCard && !fullSheet && (desktop ? !panel : !(bottomBusy || panel || chatOpen));
   const sheetBeside = showMySheet && desktop && sheetState !== "hidden";
 
@@ -195,7 +198,7 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
   };
   const startTargeting = (t: Targeting) => {
     setTargeting(t);
-    setTarget(undefined);
+    setTarget(t.kind === "attack" ? t.target : undefined);
     setSelected(undefined);
     if (!desktop) {
       setPanel(undefined);
@@ -364,9 +367,10 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
 
       {diceOn && <DiceTray queue={dice} onDone={doneDice} />}
 
-      {isDm && combat?.pending?.length && panel !== "combat" ? (
-        <div className={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[calc(4rem+env(safe-area-inset-top))] z-20 w-[min(92vw,360px)] ${chatOpen ? "lg:right-[396px]" : ""}`}>
-          <PendingList campaignId={campaign.id} combat={combat} onChanged={poll} />
+      {isDm && combat && (combat.pending?.length || dmPrompts.length) && panel !== "combat" && !targeting ? (
+        <div className={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[calc(4rem+env(safe-area-inset-top))] z-20 flex max-h-[60dvh] w-[min(92vw,360px)] flex-col gap-3 overflow-y-auto ${chatOpen ? "lg:right-[396px]" : ""}`}>
+          {combat.pending?.length ? <PendingList campaignId={campaign.id} combat={combat} onChanged={poll} /> : null}
+          {map && dmPrompts.length > 0 && <OpportunityList campaignId={campaign.id} map={map} prompts={dmPrompts} onTarget={startTargeting} onChanged={poll} />}
         </div>
       ) : null}
 
@@ -386,6 +390,8 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
             onFullSheet={() => openSheet(myCard.characterId)}
             onRolled={add}
             initiative={myToken ? fight?.order.find((o) => o.tokenId === myToken.id)?.initiative : undefined}
+            prompts={myToken ? (fight?.prompts.filter((p) => p.attacker === myToken.id) ?? []) : []}
+            names={(id) => map?.tokens.find((t) => t.id === id)?.name ?? "?"}
           />
         </div>
       )}
@@ -433,6 +439,7 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
               me={me.id}
               mode={campaign.combatMode}
               inCombat={!!fight?.order.some((o) => o.tokenId === token.id)}
+              combat={fight ?? undefined}
               onChanged={poll}
               onClose={() => setSelected(undefined)}
               onTarget={startTargeting}

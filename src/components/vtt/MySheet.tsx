@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { sendToTable } from "@/app/campaigns/actions";
-import { adjustHp, castSpell, changeSheet, nextTurn, rollForInitiative, setInitiative } from "@/app/campaigns/combatActions";
+import { adjustHp, castSpell, changeSheet, concentrationCheck, deathSaveRoll, dismissPrompt, nextTurn, rollForInitiative, setInitiative } from "@/app/campaigns/combatActions";
 import { SpellInfo } from "@/components/SpellInfo";
 import { getSpell } from "@/lib/rules/spells";
 import { inputClass } from "@/components/wizard/ui";
@@ -37,6 +37,8 @@ export function MySheet({
   onFullSheet,
   onRolled,
   initiative,
+  prompts = [],
+  names = () => "?",
 }: {
   campaignId: string;
   card: PartyCard;
@@ -54,6 +56,9 @@ export function MySheet({
   onRolled: (e: TableEvent) => void;
   /** This character's place in the fight: null until Initiative is rolled; undefined when not in one. */
   initiative?: number | null;
+  /** Opportunity Attacks this character may take now. */
+  prompts?: { id: string; target: string }[];
+  names?: (tokenId: string) => string;
 }) {
   const [tab, setTab] = useState<"main" | "spells">("main");
   const [error, setError] = useState<string>();
@@ -66,12 +71,15 @@ export function MySheet({
       onChanged();
     });
 
+  const needsAnswer = prompts.length > 0 || !!card.concentrationSave;
   if (state === "hidden") {
     return (
-      <button onClick={() => setState("open")} aria-label="Show my character" className={`rounded-xl border bg-surface/90 px-3 py-2 text-sm font-semibold shadow-lg backdrop-blur hover:border-accent ${myTurn || initiative === null ? "animate-pulse border-accent" : "border-border"}`}>
+      <button onClick={() => setState("open")} aria-label="Show my character" className={`rounded-xl border bg-surface/90 px-3 py-2 text-sm font-semibold shadow-lg backdrop-blur hover:border-accent ${myTurn || initiative === null || needsAnswer ? "animate-pulse border-accent" : "border-border"}`}>
         ☺ {card.name.split(" ")[0]}
         {myTurn && <span className="ml-1 text-accent">· your turn</span>}
         {initiative === null && <span className="ml-1 text-accent">· roll Initiative</span>}
+        {prompts.length > 0 && <span className="ml-1 text-accent">· Opportunity Attack?</span>}
+        {card.concentrationSave && <span className="ml-1 text-accent">· Concentration save</span>}
       </button>
     );
   }
@@ -117,10 +125,15 @@ export function MySheet({
     </div>
   );
 
+  const urgent = (
+    <Urgent campaignId={campaignId} card={card} token={token} mode={mode} myTurn={myTurn} inFight={inFight} prompts={prompts} names={names} pending={pending} run={run} onTarget={onTarget} />
+  );
+
   if (state === "min") {
     return (
-      <div className={`flex flex-col gap-2 rounded-xl border bg-surface/95 p-2 shadow-2xl backdrop-blur ${myTurn || initiative === null ? "border-accent" : "border-border"}`}>
+      <div className={`flex flex-col gap-2 rounded-xl border bg-surface/95 p-2 shadow-2xl backdrop-blur ${myTurn || initiative === null || needsAnswer ? "border-accent" : "border-border"}`}>
         {head}
+        {urgent}
         {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={mode === "manual"} pending={pending} run={run} />}
       </div>
     );
@@ -132,6 +145,7 @@ export function MySheet({
   return (
     <div className={`flex max-h-[44dvh] flex-col gap-2 overflow-y-auto rounded-xl border bg-surface/95 p-2 text-sm shadow-2xl backdrop-blur ${myTurn ? "border-accent" : "border-border"}`}>
       {head}
+      {urgent}
 
       {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={mode === "manual"} pending={pending} run={run} />}
 
@@ -168,12 +182,6 @@ export function MySheet({
         </div>
       )}
 
-      {card.hp === 0 && !card.dead && !card.stable && (
-        <p className="text-xs">
-          Death saves: <span className="text-success">{"✓".repeat(card.deathSaves.successes) || "–"}</span> <span className="text-danger">{"✗".repeat(card.deathSaves.failures) || "–"}</span>
-          <span className="text-muted"> (roll on your sheet)</span>
-        </p>
-      )}
 
       <dl className="grid grid-cols-4 gap-1 text-center text-xs">
         <Box label="Init" value={typeof initiative === "number" ? `${initiative}` : signed(card.initiative)} title={typeof initiative === "number" ? `Your Initiative this fight (modifier ${signed(card.initiative)})` : "Initiative modifier"} />
@@ -226,6 +234,27 @@ export function MySheet({
         )}
       </div>
 
+      {inFight && myTurn && !card.dead && card.hp > 0 && (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Actions anyone can take">
+          {(["dash", "disengage", "dodge"] as const).map((act) => {
+            const on = act === "dodge" ? card.dodging : card.turn[act];
+            return (
+              <button
+                key={act}
+                disabled={pending || card.turn.action}
+                title={{ dash: "Extra movement equal to your Speed this turn", disengage: "Your movement doesn't provoke Opportunity Attacks this turn", dodge: "Attacks against you have Disadvantage and you have Advantage on Dexterity saves until your next turn" }[act]}
+                onClick={() => run(() => changeSheet(campaignId, { op: "act", characterId: card.characterId, act }))}
+                className={`rounded-md px-2 py-1 text-xs ${on ? "bg-accent/20 font-semibold text-accent" : "border border-border hover:border-accent disabled:opacity-50"}`}
+              >
+                {on ? { dash: "Dashing", disengage: "Disengaged", dodge: "Dodging" }[act] : { dash: "Dash", disengage: "Disengage", dodge: "Dodge" }[act]}
+              </button>
+            );
+          })}
+          <span className="text-[11px] text-muted">each takes your Action</span>
+        </div>
+      )}
+      {card.dodging && !(inFight && myTurn) && <p className="text-xs text-accent">Dodging until the start of your next turn.</p>}
+
       {card.slots.length > 0 && <SlotRows campaignId={campaignId} card={card} pending={pending} run={run} />}
 
       {attacks.length > 0 && (
@@ -267,6 +296,88 @@ export function MySheet({
         </Link>
       </div>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </div>
+  );
+}
+
+/** What needs an answer now: a Concentration save, a Death Saving Throw, an Opportunity Attack. */
+function Urgent({
+  campaignId,
+  card,
+  token,
+  mode,
+  myTurn,
+  inFight,
+  prompts,
+  names,
+  pending,
+  run,
+  onTarget,
+}: {
+  campaignId: string;
+  card: PartyCard;
+  token?: MapToken;
+  mode: CombatMode;
+  myTurn: boolean;
+  inFight: boolean;
+  prompts: { id: string; target: string }[];
+  names: (tokenId: string) => string;
+  pending: boolean;
+  run: (fn: () => Promise<Done>) => void;
+  onTarget: (t: Targeting) => void;
+}) {
+  const dying = card.hp === 0 && !card.dead && !card.stable;
+  const melee = card.attacks.filter((a) => !a.save && a.bonus !== undefined && !/^\d+\/\d+ ft/.test(a.range ?? "")).slice(0, 4);
+  const canRollDeath = !inFight || (myTurn && !card.turn.deathSave);
+  if (!dying && !card.concentrationSave && !prompts.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {card.concentrationSave && (
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-accent bg-accent/10 p-2 text-xs">
+          <span className="w-full">
+            Damage taken: make a <b>DC {card.concentrationSave} Constitution save</b> to keep Concentration on {card.concentration}.
+          </span>
+          <button disabled={pending} onClick={() => run(() => concentrationCheck(campaignId, card.characterId, "roll"))} className="rounded-md bg-accent px-2.5 py-1 font-semibold text-background disabled:opacity-50">
+            Roll the save
+          </button>
+          <span className="text-muted">or rolled at the table:</span>
+          <button disabled={pending} onClick={() => run(() => concentrationCheck(campaignId, card.characterId, "kept"))} className="rounded-md border border-border px-2 py-1 hover:border-accent">
+            Kept
+          </button>
+          <button disabled={pending} onClick={() => run(() => concentrationCheck(campaignId, card.characterId, "lost"))} className="rounded-md border border-border px-2 py-1 hover:border-danger">
+            Lost
+          </button>
+        </div>
+      )}
+      {dying && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-danger bg-danger/10 p-2 text-xs">
+          <span>
+            Dying. Death saves: <span className="text-success">{"✓".repeat(card.deathSaves.successes) || "–"}</span> <span className="text-danger">{"✗".repeat(card.deathSaves.failures) || "–"}</span>
+          </span>
+          <button disabled={pending || !canRollDeath} onClick={() => run(() => deathSaveRoll(campaignId, card.characterId))} className="rounded-md bg-danger px-2.5 py-1 font-semibold text-background disabled:opacity-50">
+            Roll Death Save
+          </button>
+          {inFight && !canRollDeath && <span className="text-muted">{card.turn.deathSave ? "Rolled this turn." : "Roll at the start of your turn."}</span>}
+          {inFight && mode !== "manual" && <span className="w-full text-muted">The app rolls it for you when your turn starts.</span>}
+        </div>
+      )}
+      {prompts.map((p) => (
+        <div key={p.id} className="flex flex-wrap items-center gap-1 rounded-lg border border-accent bg-accent/10 p-2 text-xs">
+          <span className="w-full">
+            <b>{names(p.target)}</b> is leaving your reach. Opportunity Attack with your Reaction?
+          </span>
+          {mode !== "manual" && token
+            ? melee.map((a) => (
+                <button key={a.name} onClick={() => onTarget({ kind: "attack", attacker: token.id, attack: a.name, label: `Opportunity Attack: ${a.name}`, target: p.target })} className="rounded-md bg-accent px-2.5 py-1 font-semibold text-background">
+                  {a.name}
+                </button>
+              ))
+            : <span className="text-muted">Roll it at the table and mark your Reaction.</span>}
+          <button disabled={pending} onClick={() => run(() => dismissPrompt(campaignId, p.id))} className="rounded-md border border-border px-2 py-1 hover:border-accent">
+            Let it go
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

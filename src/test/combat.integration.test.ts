@@ -11,7 +11,9 @@ vi.mock("@/lib/session", () => ({ getCurrentUser: async () => who.current }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 const c = await import("@/lib/campaigns");
-const { insertCharacter, removeCharacter, getPlayState, savePlayAt } = await import("@/lib/characters");
+const { insertCharacter, removeCharacter, getPlayState, savePlayAt, modifyPlay } = await import("@/lib/characters");
+const { emptyPlay } = await import("@/lib/character/play");
+const mapActs = await import("@/app/campaigns/mapActions");
 const { loadTable } = await import("@/lib/vtt/load");
 const { getCombat } = await import("@/lib/combatStore");
 const m = await import("@/lib/maps");
@@ -351,5 +353,114 @@ describe.skipIf(!enabled)("combat (live database)", { timeout: 60_000 }, () => {
     expect((await a.attack(id, { attacker: pc.id, attack: weapon.name, target: gob.id, ignoreRange: true })).ok).toBe(false);
     expect((await a.attack(id, { attacker: pc.id, attack: weapon.name, target: gob.id, ignoreRange: true, use: "bonus" })).ok).toBe(true);
     expect((await a.attack(id, { attacker: pc.id, attack: weapon.name, target: gob.id, ignoreRange: true, use: "bonus" })).ok).toBe(false);
+  });
+
+  it("covers the combat gaps: Concentration, Death Saves, timed conditions, Recharge and Legendary Actions, Opportunity Attacks", async () => {
+    const { id, charId, mapId, pc } = await table();
+    as(dm);
+    await a.setMode(id, "auto");
+    await a.addMonsters(id, { mapId, monsterId: "goblin-warrior", count: 1, near: { x: 3, y: 2 } });
+    await a.addMonsters(id, { mapId, monsterId: "adult-black-dragon", count: 1, near: { x: 8, y: 6 } });
+    const tokens = (await loadTable(dm.id, id))!.map!.tokens;
+    const gob = tokens.find((t) => t.monsterId === "goblin-warrior")!;
+    const dragon = tokens.find((t) => t.monsterId === "adult-black-dragon")!;
+    expect(gob).toMatchObject({ x: 3, y: 2 });
+    await a.startCombat(id, { mapId, tokenIds: [pc.id, gob.id, dragon.id] });
+    as(ana);
+    await a.rollForInitiative(id, [pc.id]);
+    expect((await getCombat(id))!.round).toBe(1);
+    const toTurnOf = async (tokenId: string) => {
+      const was = who.current;
+      as(dm);
+      for (let i = 0; i < 5 && (await getCombat(id))!.order[(await getCombat(id))!.turn].tokenId !== tokenId; i++) await a.nextTurn(id);
+      who.current = was;
+    };
+    const play = async () => ({ ...emptyPlay(), ...(await getPlayState(ana.id, charId))!.play });
+    const setPlay = (change: (p: ReturnType<typeof emptyPlay>) => ReturnType<typeof emptyPlay>) => modifyPlay(ana.id, charId, (p) => change({ ...emptyPlay(), ...p }));
+    const log = async () => (await loadTable(dm.id, id))!.events.map((e) => e.text);
+
+    // Concentration: damage makes the app roll the Constitution save at once.
+    await setPlay((p) => ({ ...p, concentration: { id: "bless", name: "Bless" } }));
+    as(dm);
+    expect(await a.adjustHp(id, { tokenId: pc.id, kind: "damage", amount: 2 })).toEqual({ ok: true });
+    expect((await play()).concentration?.saves).toBeUndefined();
+    expect((await log()).some((t) => /Concentration on Bless: Constitution save \d+ vs DC 10/.test(t))).toBe(true);
+    // By hand: the save is owed and shown on the small sheet; the player answers it.
+    await a.setMode(id, "manual");
+    await setPlay((p) => ({ ...p, concentration: { id: "bless", name: "Bless" } }));
+    await a.adjustHp(id, { tokenId: pc.id, kind: "damage", amount: 2 });
+    expect((await play()).concentration?.saves).toEqual([10]);
+    expect((await loadTable(ana.id, id))!.party[0].concentrationSave).toBe(10);
+    as(ana);
+    expect(await a.concentrationCheck(id, charId, "kept")).toMatchObject({ ok: true });
+    expect((await play()).concentration).toEqual({ id: "bless", name: "Bless" });
+    as(dm);
+    await a.setMode(id, "auto");
+
+    // A condition "until the end of its next turn" ends by itself; one with a repeat save gets rolled.
+    await toTurnOf(pc.id);
+    expect(await a.toggleTokenCondition(id, gob.id, "frightened", { duration: "endOfNext" })).toEqual({ ok: true });
+    expect((await getCombat(id))!.timers).toHaveLength(1);
+    expect((await loadTable(ana.id, id))!.combat!.timers[0]).toMatchObject({ tokenId: gob.id, condition: "frightened" });
+    await toTurnOf(gob.id);
+    expect((await m.getMap(id, mapId, dm.id, dm.id))!.tokens.find((t) => t.id === gob.id)!.conditions).toEqual(["frightened"]);
+    await a.toggleTokenCondition(id, gob.id, "poisoned", { duration: "removed", save: { ability: "con", dc: 1 } });
+    await a.nextTurn(id); // the goblin's turn ends
+    const gobNow = (await m.getMap(id, mapId, dm.id, dm.id))!.tokens.find((t) => t.id === gob.id)!;
+    expect(gobNow.conditions ?? []).not.toContain("frightened");
+    expect((await log()).some((t) => t.includes("no longer Frightened: its time ran out"))).toBe(true);
+    expect((await log()).some((t) => t.includes("repeats the DC 1 Constitution save to end Poisoned"))).toBe(true);
+
+    // Recharge: once used, the breath waits for a 5–6 at the start of the dragon's turn.
+    await toTurnOf(pc.id);
+    const breath = "Acid Breath (Recharge 5–6)";
+    expect(await a.saveEffect(id, { source: dragon.id, action: breath, targets: [dragon.id] })).toMatchObject({ ok: true });
+    expect(await a.saveEffect(id, { source: dragon.id, action: breath, targets: [dragon.id] })).toMatchObject({ ok: false, error: expect.stringMatching(/hasn't recharged/) });
+    expect((await loadTable(dm.id, id))!.combat!.foes![dragon.id].spent).toEqual([breath]);
+    expect((await loadTable(ana.id, id))!.combat!.foes).toBeUndefined();
+    expect(await a.setFoeTrack(id, { tokenId: dragon.id, ready: breath })).toEqual({ ok: true });
+    expect((await a.saveEffect(id, { source: dragon.id, action: breath, targets: [dragon.id] })).ok).toBe(true);
+
+    // Legendary Actions: not on its own turn, this one not twice before its next turn, and they return then.
+    expect((await a.saveEffect(id, { source: dragon.id, action: "Cloud of Insects", targets: [dragon.id] })).ok).toBe(true);
+    expect(await a.saveEffect(id, { source: dragon.id, action: "Cloud of Insects", targets: [dragon.id] })).toMatchObject({ ok: false, error: expect.stringMatching(/can't take Cloud of Insects again/) });
+    expect((await getCombat(id))!.foes[dragon.id]).toMatchObject({ legendary: 1, legendaryTaken: ["Cloud of Insects"] });
+    await toTurnOf(dragon.id);
+    const track = (await getCombat(id))!.foes[dragon.id];
+    expect(track.legendary).toBeUndefined();
+    expect((await log()).some((t) => t.includes("Acid Breath (Recharge 5–6)") && /recharges|doesn't recharge/.test(t))).toBe(true);
+    expect(await a.saveEffect(id, { source: dragon.id, action: "Cloud of Insects", targets: [dragon.id] })).toMatchObject({ ok: false, error: expect.stringMatching(/not on its own/) });
+
+    // Death Saving Throws: rolled for a dying character when its turn starts, once per turn.
+    await setPlay((p) => ({ ...p, hp: 0, stable: false, deathSaves: { successes: 0, failures: 0 } }));
+    await toTurnOf(pc.id);
+    expect((await log()).some((t) => t.includes("rolls a Death Saving Throw"))).toBe(true);
+    const after = await play();
+    expect(after.deathSaves.successes + after.deathSaves.failures > 0 || after.hp === 1).toBe(true);
+    as(ana);
+    expect((await a.deathSaveRoll(id, charId)).ok).toBe(false);
+
+    // Opportunity Attacks: leaving the goblin's reach asks the DM; attacking answers it and spends its Reaction.
+    await setPlay((p) => ({ ...p, hp: undefined, stable: false, dead: false, deathSaves: { successes: 0, failures: 0 } }));
+    expect((await mapActs.moveTokenTo(id, mapId, pc.id, 0, 2)).ok).toBe(true);
+    let fight = (await getCombat(id))!;
+    expect(fight.prompts).toMatchObject([{ attacker: gob.id, target: pc.id }]);
+    expect((await loadTable(ana.id, id))!.combat!.prompts).toHaveLength(0);
+    as(dm);
+    expect((await a.attack(id, { attacker: gob.id, attack: "Scimitar", target: pc.id, ignoreRange: true })).ok).toBe(true);
+    fight = (await getCombat(id))!;
+    expect(fight.prompts).toHaveLength(0);
+    expect(fight.order.find((e) => e.tokenId === gob.id)!.reaction).toBe(true);
+
+    // Disengage (from the small sheet) means no prompt; it takes the Action.
+    await toTurnOf(pc.id);
+    await setPlay((p) => ({ ...p, hp: undefined, stable: false, dead: false, deathSaves: { successes: 0, failures: 0 } }));
+    as(ana);
+    expect(await a.changeSheet(id, { op: "act", characterId: charId, act: "disengage" })).toEqual({ ok: true });
+    expect((await play()).turn).toMatchObject({ action: true, disengage: true });
+    expect((await a.changeSheet(id, { op: "act", characterId: charId, act: "dodge" })).ok).toBe(false);
+    expect((await mapActs.moveTokenTo(id, mapId, pc.id, 2, 2)).ok).toBe(true);
+    expect((await mapActs.moveTokenTo(id, mapId, pc.id, 1, 2)).ok).toBe(true);
+    expect((await getCombat(id))!.prompts).toHaveLength(0);
   });
 });

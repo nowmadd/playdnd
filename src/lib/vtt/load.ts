@@ -46,7 +46,10 @@ export async function loadTable(userId: string, id: string, since?: Date, viewMa
       round: fight.round,
       order: fight.order.filter((e) => visible(e.tokenId)).map(({ tokenId, initiative, reaction, surprised }) => ({ tokenId, initiative, ...(reaction ? { reaction } : {}), ...(surprised ? { surprised } : {}) })),
       ...(current && visible(current) ? { currentTokenId: current } : {}),
-      ...(isDm ? { pending: fight.pending } : {}),
+      ...(isDm ? { pending: fight.pending, foes: fight.foes } : {}),
+      timers: fight.timers.filter((t) => visible(t.tokenId)).map(({ id, tokenId, condition, until, of, count, save }) => ({ id, tokenId, condition, until, of, count, ...(save ? { save } : {}) })),
+      // Each prompt goes to whoever controls the attacker.
+      prompts: fight.prompts.filter((p) => isDm || (fight.mapId === map?.id && map.tokens.some((t) => t.id === p.attacker && t.ownerId === userId))),
       version: fight.version,
     };
   }

@@ -7,6 +7,7 @@ import { addTokens, createMap, deleteMap, mapTokens, moveToken, removeMapImage, 
 import { getCurrentUser } from "@/lib/session";
 import { SIZES, TOKEN_COLORS, clampToMap, feetBetween, freeSpot, gridSchema, mapNameSchema, newTokenSchema, type TokenSize } from "@/lib/vtt/map";
 import { fightSpot, guardedModify } from "@/lib/vtt/turnGuard";
+import { promptOpportunity } from "@/lib/vtt/opportunityServer";
 import type { CampaignView } from "@/lib/vtt/table";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -114,8 +115,10 @@ export async function moveTokenTo(id: string, mapId: string, tokenId: string, x:
   const isDm = campaign.dm.userId === user.id;
   // In a fight a player moves on their own turn, and no further than the movement they have left.
   let charged: { characterId: string; feet: number } | undefined;
+  const before = await mapTokens(campaign.id, String(mapId));
+  const from = before?.tokens.find((k) => k.id === String(tokenId));
   if (!isDm) {
-    const map = await mapTokens(campaign.id, String(mapId));
+    const map = before;
     const t = map?.tokens.find((k) => k.id === String(tokenId) && k.ownerId === user.id);
     const spot = t?.characterId ? await fightSpot(campaign.id, t.characterId) : undefined;
     if (map && t?.characterId && spot) {
@@ -134,6 +137,8 @@ export async function moveTokenTo(id: string, mapId: string, tokenId: string, x:
     if (charged) await guardedModify(user.id, charged.characterId, undefined, (p) => ({ ...p, turn: { ...p.turn, moved: Math.max(0, (p.turn?.moved ?? 0) - charged!.feet) } }));
     return { ok: false, error: "You can only move your own token." };
   }
+  // Leaving an enemy's reach in a fight may provoke an Opportunity Attack.
+  if (from) await promptOpportunity({ id: user.id, name: user.name }, campaign.id, String(mapId), String(tokenId), { x: from.x, y: from.y });
   return { ok: true, version };
 }
 

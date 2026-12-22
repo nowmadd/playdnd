@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { adjustHp, monsterRoll, setTokenStats, toggleTokenCondition } from "@/app/campaigns/combatActions";
+import { adjustHp, monsterRoll, setFoeTrack, setTokenStats, toggleTokenCondition } from "@/app/campaigns/combatActions";
 import { deleteToken, editToken } from "@/app/campaigns/mapActions";
 import { inputClass } from "@/components/wizard/ui";
 import { CONDITIONS } from "@/lib/rules/conditions";
 import { ABILITY_NAMES, type CombatMode } from "@/lib/vtt/combat";
 import type { MapToken, MapView } from "@/lib/vtt/map";
-import type { PartyCard } from "@/lib/vtt/table";
+import type { CombatView, PartyCard } from "@/lib/vtt/table";
+import { DURATIONS, DURATION_LABELS, type Duration } from "@/lib/vtt/timers";
 import { hpText } from "./CombatPanel";
 import { useMonster } from "./useMonster";
 
@@ -25,7 +26,7 @@ export interface CustomSave {
 
 /** Picking targets on the map for an attack (one target) or an effect with a saving throw (several). */
 export type Targeting =
-  | { kind: "attack"; attacker: string; attack: string; label: string }
+  | { kind: "attack"; attacker: string; attack: string; label: string; target?: string }
   | { kind: "save"; source?: string; action?: string; custom?: CustomSave; label: string; targets: string[] };
 
 const DAMAGE_TYPES = ["Acid", "Bludgeoning", "Cold", "Fire", "Force", "Lightning", "Necrotic", "Piercing", "Poison", "Psychic", "Radiant", "Slashing", "Thunder"];
@@ -40,6 +41,7 @@ export function TokenPanel({
   me,
   mode,
   inCombat,
+  combat,
   onChanged,
   onClose,
   onTarget,
@@ -52,6 +54,7 @@ export function TokenPanel({
   me: string;
   mode: CombatMode;
   inCombat: boolean;
+  combat?: CombatView;
   onChanged: () => void;
   onClose: () => void;
   onTarget: (t: Targeting) => void;
@@ -106,6 +109,7 @@ export function TokenPanel({
       {controls && tab === "main" && (
         <>
           <HpControls campaignId={campaignId} token={token} isDm={isDm} isPc={!!card} pending={pending} run={run} />
+          {isDm && monster && inCombat && combat && <FoeTracker campaignId={campaignId} token={token} monster={monster} track={combat.foes?.[token.id] ?? {}} pending={pending} run={run} />}
           {rolling ? (
             <Attacks campaignId={campaignId} token={token} card={card} monster={monster} inCombat={inCombat} onTarget={onTarget} />
           ) : (
@@ -115,23 +119,7 @@ export function TokenPanel({
       )}
 
       {controls && tab === "conditions" && (
-        <div className="flex flex-wrap gap-1">
-          {CONDITIONS.filter((c) => c.id !== "exhaustion").map((c) => {
-            const on = conditions.includes(c.id);
-            return (
-              <button
-                key={c.id}
-                title={c.summary}
-                disabled={pending}
-                aria-pressed={on}
-                onClick={() => run(() => toggleTokenCondition(campaignId, token.id, c.id))}
-                className={`rounded-full border px-2 py-1 text-xs ${on ? "border-danger bg-danger/15 text-danger" : "border-border text-muted hover:text-foreground"}`}
-              >
-                {c.name}
-              </button>
-            );
-          })}
-        </div>
+        <ConditionsTab campaignId={campaignId} token={token} conditions={conditions} inCombat={inCombat} timers={combat?.timers.filter((t) => t.tokenId === token.id) ?? []} names={(id) => map.tokens.find((t) => t.id === id)?.name ?? "?"} pending={pending} run={run} />
       )}
 
       {isDm && tab === "stats" && monster && (
@@ -188,6 +176,131 @@ export function TokenPanel({
         </div>
       )}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </div>
+  );
+}
+
+type Timer = CombatView["timers"][number];
+
+/** When a condition's clock runs out, in words. */
+export function timerText(t: Timer, names: (id: string) => string): string {
+  const whose = t.of === t.tokenId ? "its" : `${names(t.of)}'s`;
+  const parts: string[] = [];
+  if (t.count !== null) parts.push(t.count > 1 ? `${t.count} rounds left` : `until the ${t.until} of ${whose} next turn`);
+  if (t.save) parts.push(`DC ${t.save.dc} ${ABILITY_NAMES[t.save.ability as (typeof ABILITIES)[number]] ?? t.save.ability} save at the end of each of its turns`);
+  return parts.join("; ");
+}
+
+/** Turn conditions on and off; in a fight, say how long a new one lasts and whether a save ends it. */
+function ConditionsTab({ campaignId, token, conditions, inCombat, timers, names, pending, run }: { campaignId: string; token: MapToken; conditions: string[]; inCombat: boolean; timers: Timer[]; names: (id: string) => string; pending: boolean; run: (fn: () => Promise<Done>) => void }) {
+  const [duration, setDuration] = useState<Duration>("removed");
+  const [save, setSave] = useState<{ on: boolean; ability: (typeof ABILITIES)[number]; dc: number }>({ on: false, ability: "wis", dc: 13 });
+  const timer = inCombat && (duration !== "removed" || save.on) ? { duration, ...(save.on ? { save: { ability: save.ability, dc: save.dc } } : {}) } : undefined;
+  return (
+    <div className="flex flex-col gap-2">
+      {inCombat && (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          <span className="text-muted">A new condition lasts</span>
+          <select aria-label="How long it lasts" value={duration} onChange={(e) => setDuration(e.target.value as Duration)} className="rounded-md border border-border bg-surface px-2 py-1.5">
+            {DURATIONS.map((d) => (
+              <option key={d} value={d}>
+                {DURATION_LABELS[d]}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={save.on} onChange={(e) => setSave({ ...save, on: e.target.checked })} />
+            repeat save
+          </label>
+          {save.on && (
+            <>
+              <select aria-label="Save ability" value={save.ability} onChange={(e) => setSave({ ...save, ability: e.target.value as (typeof ABILITIES)[number] })} className="rounded-md border border-border bg-surface px-2 py-1.5">
+                {ABILITIES.map((a) => (
+                  <option key={a} value={a}>
+                    {ABILITY_NAMES[a]}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-1">
+                DC
+                <input type="number" min={1} max={40} value={save.dc} onChange={(e) => setSave({ ...save, dc: Math.max(1, Math.min(40, Number(e.target.value) || 1)) })} className="w-14 rounded-md border border-border bg-surface px-2 py-1.5" />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1">
+        {CONDITIONS.filter((c) => c.id !== "exhaustion").map((c) => {
+          const on = conditions.includes(c.id);
+          return (
+            <button
+              key={c.id}
+              title={c.summary}
+              disabled={pending}
+              aria-pressed={on}
+              onClick={() => run(() => toggleTokenCondition(campaignId, token.id, c.id, on ? undefined : timer))}
+              className={`rounded-full border px-2.5 py-1.5 text-xs ${on ? "border-danger bg-danger/15 text-danger" : "border-border text-muted hover:text-foreground"}`}
+            >
+              {c.name}
+            </button>
+          );
+        })}
+      </div>
+      {timers.map((t) => (
+        <p key={t.id} className="text-xs text-muted">
+          <span className="font-semibold text-foreground">{CONDITIONS.find((c) => c.id === t.condition)?.name ?? t.condition}:</span> {timerText(t, names)}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** The DM's tracking of a monster's limited actions in this fight. */
+function FoeTracker({ campaignId, token, monster, track, pending, run }: { campaignId: string; token: MapToken; monster: NonNullable<ReturnType<typeof useMonster>>; track: NonNullable<CombatView["foes"]>[string]; pending: boolean; run: (fn: () => Promise<Done>) => void }) {
+  const recharge = [...(monster.actions ?? []), ...(monster.bonusActions ?? [])].map((e) => e.name).filter((n) => /\(Recharge/i.test(n));
+  const uses = monster.legendaryUses;
+  const max = uses ? (track.lair ? (uses.lair ?? uses.uses) : uses.uses) : 0;
+  const used = track.legendary ?? 0;
+  const set = (o: Record<string, unknown>) => run(() => setFoeTrack(campaignId, { tokenId: token.id, ...o }));
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-border p-2 text-xs">
+      {recharge.map((n) => {
+        const spent = !!track.spent?.includes(n);
+        return (
+          <div key={n} className="flex items-center justify-between gap-2">
+            <span>
+              {n}: <span className={spent ? "text-danger" : "text-success"}>{spent ? "spent" : "ready"}</span>
+            </span>
+            <button disabled={pending} className={quiet} onClick={() => set(spent ? { ready: n } : { spend: n })}>
+              {spent ? "Mark ready" : "Mark spent"}
+            </button>
+          </div>
+        );
+      })}
+      {uses && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>
+            Legendary Actions: {Math.max(0, max - used)} of {max} left
+          </span>
+          <button disabled={pending || used <= 0} className={quiet} aria-label="Give one back" onClick={() => set({ legendary: used - 1 })}>
+            +1
+          </button>
+          <button disabled={pending || used >= max} className={quiet} aria-label="Use one" onClick={() => set({ legendary: used + 1 })}>
+            −1
+          </button>
+          {uses.lair !== undefined && (
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={!!track.lair} onChange={(e) => set({ lair: e.target.checked })} />
+              in its lair ({uses.lair})
+            </label>
+          )}
+        </div>
+      )}
+      <label className="flex items-center gap-1">
+        <input type="checkbox" checked={!!track.dodging} onChange={(e) => set({ dodging: e.target.checked })} />
+        Dodging (until the start of its next turn)
+      </label>
+      <p className="text-muted">Recharge rolls and Legendary Actions come back at the start of its turn; the app refuses a spent ability.</p>
     </div>
   );
 }
