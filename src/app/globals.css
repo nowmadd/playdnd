@@ -39,3 +39,40 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Phones: Safari zooms the page when a text box under 16px gets focus, so touch screens get 16px boxes. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* No grey flash when tapping buttons and links on phones. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Dice thrown on the table (see DiceTray). */
+@keyframes dice-tumble {
+  0% { transform: translate(-40px, -30px) rotate(-200deg) scale(0.6); opacity: 0; }
+  30% { opacity: 1; }
+  55% { transform: translate(6px, 4px) rotate(40deg) scale(1.05); }
+  80% { transform: translate(-2px, -3px) rotate(-12deg); }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+@keyframes dice-land {
+  0% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+@keyframes dice-pop {
+  0% { transform: translateY(8px) scale(0.96); opacity: 0; }
+  100% { transform: none; opacity: 1; }
+}
+.dice-tumble { animation: dice-tumble 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.dice-land { animation: dice-land 0.25s ease-out; }
+.dice-pop { animation: dice-pop 0.2s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .dice-tumble, .dice-land, .dice-pop { animation: none; }
+}

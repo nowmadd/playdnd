@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { advanceCurrent, type CurrentSpells, type LevelUp } from "./character/advancement";
 import type { PlayState } from "./character/play";
 import type { Character, CharacterInput } from "./character/schema";
+import type { BuildGoal } from "./character/startLevel";
 
 // Data access layer for characters. Every query is scoped to the owner's
 // user id, so one user can never read or change another user's characters.
@@ -12,9 +13,12 @@ interface CharacterDoc extends CharacterInput {
   userId: string;
   level: number;
   play?: PlayState;
+  playRev?: number;
   portrait?: string;
   advancement?: LevelUp[];
   current?: CurrentSpells;
+  /** Being built to a higher starting level: gone once it gets there. */
+  build?: BuildGoal;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,10 +42,16 @@ export async function getCharacter(userId: string, id: string): Promise<Characte
   return doc ? toCharacter(doc) : null;
 }
 
-export async function insertCharacter(userId: string, input: CharacterInput): Promise<string> {
+export async function insertCharacter(userId: string, input: CharacterInput, build?: BuildGoal): Promise<string> {
   const now = new Date();
-  const result = await collection().insertOne({ ...input, userId, level: 1, createdAt: now, updatedAt: now });
+  const result = await collection().insertOne({ ...input, userId, level: 1, ...(build ? { build } : {}), createdAt: now, updatedAt: now });
   return result.insertedId.toHexString();
+}
+
+/** The character reached its starting level: stop guiding it there. */
+export async function clearBuild(userId: string, id: string): Promise<boolean> {
+  if (!ObjectId.isValid(id)) return false;
+  return (await collection().updateOne({ _id: new ObjectId(id), userId }, { $unset: { build: "" } })).matchedCount === 1;
 }
 
 /**
@@ -79,16 +89,53 @@ export async function popLevel(userId: string, id: string, fromLevel: number): P
   if (!ObjectId.isValid(id) || fromLevel < 2) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, level: fromLevel },
-    { $pop: { advancement: 1 }, $set: { level: fromLevel - 1, updatedAt: new Date() }, $unset: { current: "", "play.prepare": "" } },
+    { $pop: { advancement: 1 }, $set: { level: fromLevel - 1, updatedAt: new Date() }, $unset: { current: "", "play.prepare": "" }, $inc: { playRev: 1 } },
   );
   return result.matchedCount === 1;
 }
 
-/** Save play state (HP, conditions, spent resources). Doesn't touch updatedAt, which tracks edits to the build. */
-export async function updatePlay(userId: string, id: string, play: PlayState): Promise<boolean> {
-  if (!ObjectId.isValid(id)) return false;
-  const result = await collection().updateOne({ _id: new ObjectId(id), userId }, { $set: { play } });
-  return result.matchedCount === 1;
+/**
+ * Save play state (HP, conditions, spent resources). Doesn't touch updatedAt, which tracks edits to the build.
+ * With `baseRev`, only saves over that revision (0: never saved with one), so a sheet that missed a change
+ * made elsewhere (damage from the DM's table) can't overwrite it.
+ */
+export async function updatePlay(userId: string, id: string, play: PlayState, baseRev?: number): Promise<boolean> {
+  return (await savePlayAt(userId, id, play, baseRev)) !== null;
+}
+
+/** Like updatePlay; returns the new revision, or null if the character is gone or the revision moved on. */
+export async function savePlayAt(userId: string, id: string, play: PlayState, baseRev?: number): Promise<number | null> {
+  if (!ObjectId.isValid(id)) return null;
+  const rev = baseRev === undefined ? {} : baseRev === 0 ? { $or: [{ playRev: { $exists: false } }, { playRev: 0 }] } : { playRev: baseRev };
+  const after = await collection().findOneAndUpdate(
+    { _id: new ObjectId(id), userId, ...rev },
+    { $set: { play }, $inc: { playRev: 1 } },
+    { returnDocument: "after", projection: { playRev: 1 } },
+  );
+  return after ? (after.playRev ?? 1) : null;
+}
+
+/** The saved play state and its revision, for the owner. */
+export async function getPlayState(userId: string, id: string): Promise<{ play?: PlayState; rev: number } | null> {
+  if (!ObjectId.isValid(id)) return null;
+  const doc = await collection().findOne({ _id: new ObjectId(id), userId }, { projection: { play: 1, playRev: 1 } });
+  return doc ? { play: doc.play, rev: doc.playRev ?? 0 } : null;
+}
+
+/**
+ * Change a character's play state from the table (the DM applying damage). `change` gets the latest
+ * state and the character; it's tried again if the player saved in between. Null if it never stuck.
+ */
+export async function modifyPlay(ownerId: string, id: string, change: (play: PlayState | undefined, character: Character) => PlayState | null, tries = 4): Promise<PlayState | null> {
+  if (!ObjectId.isValid(id)) return null;
+  for (let i = 0; i < tries; i++) {
+    const doc = await collection().findOne({ _id: new ObjectId(id), userId: ownerId });
+    if (!doc) return null;
+    const next = change(doc.play, toCharacter(doc));
+    if (!next) return null;
+    if ((await savePlayAt(ownerId, id, next, doc.playRev ?? 0)) !== null) return next;
+  }
+  return null;
 }
 
 /**
@@ -102,8 +149,8 @@ export async function updatePreparedSpells(userId: string, id: string, prepared:
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, "play.prepare": { $exists: true }, "play.prepareDone": { $ne: classId } },
     onlyClass
-      ? { $set: { [path]: prepared, updatedAt: new Date() }, $unset: { "play.prepare": "" } }
-      : { $set: { [path]: prepared, updatedAt: new Date() }, $addToSet: { "play.prepareDone": classId } },
+      ? { $set: { [path]: prepared, updatedAt: new Date() }, $unset: { "play.prepare": "" }, $inc: { playRev: 1 } }
+      : { $set: { [path]: prepared, updatedAt: new Date() }, $addToSet: { "play.prepareDone": classId }, $inc: { playRev: 1 } },
   );
   return result.matchedCount === 1;
 }
@@ -136,7 +183,7 @@ export async function updateRestChoices(
   for (const [key, picks] of Object.entries(change.picks ?? {})) set[`current.picks.${key}`] = picks;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, "play.rest": { $exists: true }, ...(done.length ? { "play.restChanged": { $nin: done } } : {}) },
-    { $set: set, ...(done.length ? { $addToSet: { "play.restChanged": { $each: done } } } : {}) },
+    { $set: set, ...(done.length ? { $addToSet: { "play.restChanged": { $each: done } }, $inc: { playRev: 1 } } : {}) },
   );
   return result.matchedCount === 1;
 }
@@ -160,7 +207,7 @@ export async function copySpells(userId: string, id: string, into: "spellbook" |
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, "play.gold": goldSet ? gold : { $exists: false } },
-    { $addToSet: { [`current.${into}`]: { $each: spellIds } }, $set: { "play.gold": Math.round((gold - cost) * 100) / 100, updatedAt: new Date() } },
+    { $addToSet: { [`current.${into}`]: { $each: spellIds } }, $set: { "play.gold": Math.round((gold - cost) * 100) / 100, updatedAt: new Date() }, $inc: { playRev: 1 } },
   );
   return result.matchedCount === 1;
 }
@@ -177,4 +224,18 @@ export async function removeCharacter(userId: string, id: string): Promise<boole
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().deleteOne({ _id: new ObjectId(id), userId });
   return result.deletedCount === 1;
+}
+
+/**
+ * Characters brought to a campaign table. Each pair must match the owner, so a member can only
+ * bring their own character. The caller checks the viewer belongs to the campaign.
+ */
+export async function getTableCharacters(pairs: { userId: string; characterId: string }[]): Promise<(Character & { ownerId: string })[]> {
+  const valid = pairs.filter((p) => ObjectId.isValid(p.characterId));
+  if (!valid.length) return [];
+  const docs = await collection()
+    .find({ $or: valid.map((p) => ({ _id: new ObjectId(p.characterId), userId: p.userId })) })
+    .limit(20)
+    .toArray();
+  return docs.map((d) => ({ ...toCharacter(d), ownerId: d.userId }));
 }

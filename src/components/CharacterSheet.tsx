@@ -50,6 +50,7 @@ export function CharacterSheet({
   level = 1,
   characterId,
   play,
+  playRev,
   portrait,
   advancement,
   current,
@@ -58,6 +59,8 @@ export function CharacterSheet({
   level?: number;
   characterId?: string;
   play?: PlayState;
+  /** Revision of the saved play state (see PlayProvider). */
+  playRev?: number;
   portrait?: string;
   /** Choices made at each level gained; the level follows from them. */
   advancement?: LevelUp[];
@@ -66,7 +69,7 @@ export function CharacterSheet({
 }) {
   const effective = useMemo(() => effectiveInput(character, advancement, current), [character, advancement, current]);
   return (
-    <PlayProvider characterId={characterId} initial={play}>
+    <PlayProvider characterId={characterId} initial={play} initialRev={playRev}>
       <Sheet character={effective} level={advancement ? levelOf(advancement) : level} characterId={characterId} portrait={portrait} />
     </PlayProvider>
   );

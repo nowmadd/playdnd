@@ -577,7 +577,7 @@ export function Rests({
   /** Trance (elf): a Long Rest without sleep, so Concentration can go on. */
   awake?: boolean;
 }) {
-  const { play, editable, update, error } = usePlay();
+  const { play, editable, update } = usePlay();
   const [open, setOpen] = useState(false);
   const [rolls, setRolls] = useState<{ pool: string; roll: number }[]>([]);
   const [manual, setManual] = useState("");
@@ -619,7 +619,6 @@ export function Rests({
           Long Rest
         </button>
       </div>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       {open && restable && (
         <div className="w-full max-w-sm rounded-xl border border-border bg-surface-2 p-3 text-sm">
           <div className="font-display font-semibold">Short Rest</div>

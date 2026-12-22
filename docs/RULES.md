@@ -314,14 +314,18 @@ Modifiers by source:
 **Still simplified or missing:**
 
 1. **Time isn't enforced.** Don and doff times, the Short Rest needed to attune, and crafting days are shown, but the app applies the change at once. On the wizard's preview the best armor you're trained with is assumed worn.
-2. **No magic item catalog.** Magic items are entered by hand on the Gear page (Found). Charges and class requirements go in the note. Vehicle and ship travel has no rules beyond the listed numbers.
+2. **Magic item charges and class requirements** go in the item's note. Vehicle and ship travel has no rules beyond the listed numbers.
 3. **Rolled scores are trusted.** The app checks rolled values are between 3 and 18, but can't prove the dice were rolled honestly.
-4. **Some traits and feats are text only** because they're decisions made during play, not numbers on the sheet. Examples: Lucky and Halfling Luck rerolls, Healer, Alert's Initiative swap, Musician's song, Rock Gnome devices, High Elf cantrip swap, Rage's other effects.
-5. **Fighting Styles that are choices made during play** are notes: Interception, Protection, Great Weapon Fighting, Two-Weapon Fighting, Thrown Weapon Fighting.
-6. **Pact of the Chain familiar forms** and **Pact of the Blade bonded magic weapons** aren't tracked.
-7. **No multiclassing.** Subclasses and feats beyond Origin feats come with leveling (see 10b).
-8. **Player's Handbook-only options** are written from general knowledge and haven't been checked against the book. That covers 12 backgrounds, Aasimar, 6 Origin feats, 50 spells and the extra cantrip attack numbers.
-9. **Spell data** is summarized and includes no "at higher levels" scaling text. The full SRD wording is in `docs/srd/07-spells.md`.
+4. **Musician's song, Rock Gnome devices and Rage's other effects** are shown as text and resources; the player applies them.
+5. **Pact of the Chain familiar forms** and **Pact of the Blade bonded magic weapons** aren't tracked.
+6. **Multiclassing is switched off** (built, see 10b).
+7. **Magic Initiate's spell swap on gaining a level** is described but not offered on the level-up page.
+8. **Spell upcasting** works out numbers for 108 spells; spells whose higher-level text describes a threshold (such as a stronger target) show the text instead.
+
+**Checked against the user's printed Player's Handbook (mechanics only, descriptions in our own words):**
+- All 16 backgrounds, every species (fixes: Aasimar Celestial Revelation, Dragonborn breath dice by level and Draconic Flight at 5, Goliath Large Form at 5 and Powerful Build), Origin feats (Crafter tools limited to the Fast Crafting tools), Fighting Style feats.
+- Every spell in the book is in the list, and all non-SRD spells were checked (fixes: Circle of Power isn't a Warlock spell, Blinding Smite isn't Concentration).
+- All 42 General feats and all 12 Epic Boons (`src/lib/rules/levelFeats.ts`), each with its effect on the sheet (`src/lib/character/featEffects.ts`, tested in `feats.test.ts`).
 
 ## 10a. Play tracking (built)
 
@@ -417,7 +421,15 @@ Rules from SRD 5.2 "Level Advancement", "Classes" and "Feats", and the user's 20
 - Pact weapons use Charisma when it's better (every Melee weapon is shown as if it were the bonded one). Book of Shadows cantrips count as Warlock spells. An Invocation another one needs can't be swapped out.
 - Elemental Affinity, Radiant Soul and Potent Cantrip apply to cantrips from any source; Empowered Evocation and Potent Spellcasting only to that class's cantrips.
 - Short Rest: Tireless lowers Exhaustion by 1. Any rest: Celestial Resilience gives its Temporary HP.
-- Not automatic: features that trigger on rolling Initiative (Superior Inspiration, Perfect Focus, Uncanny Metabolism, Evergreen Wild Shape, Persistent Rage). The sheet describes them; the player changes the boxes.
+- **Rolling Initiative** regains what the rules say: Superior Inspiration, Perfect Focus, Boon of Fate, and (by choice) Uncanny Metabolism, Evergreen Wild Shape and Persistent Rage.
+
+**Play rules added with the feats:**
+- **Rerolls:** Lucky (a Luck Point gives Advantage, or cancels Disadvantage) on D20 Tests, Halfling Luck rerolls a 1 (shown "1→x").
+- **At 0 HP:** Orc Relentless Endurance and Boon of Recovery's Last Stand (half the HP maximum) as buttons; Durable gives Advantage on Death Saves.
+- **Heavy Armor Master:** damage from an attack is reduced by the Proficiency Bonus while in heavy armor.
+- **Changed ability scores:** effects that lower or set a score (Stats page, "Changed scores") flow into every number.
+- **Magic items:** pick from the 243 SRD magic items on the Gear page; items that set a score (Amulet of Health, Gauntlets of Ogre Power, Headband of Intellect) apply while worn and attuned; Cloak and Ring of Protection add to AC and saves.
+- **Upcasting:** each spell's info shows what each higher slot level gives (`src/lib/rules/upcast.ts`).
 
 ## 11. Future work, not started
 
@@ -432,14 +444,22 @@ For when the app grows past character creation. The data marked "ready" exists a
 
 **Play and combat:**
 - A shared Initiative order for the whole group, and monsters. Each sheet only tracks its own character.
-- Ability scores lowered by an effect, and regaining uses automatically when Initiative is rolled (the features say so in their text).
-- Upcasting math (a spell's Details say what a higher slot does, but the sheet doesn't work out the numbers).
-
-**Inventory:**
-- A magic item catalog (`docs/srd/10-magic-items.md`).
-
-**Tabletop:**
-- Maps, tokens, dice rolling, and sharing characters with a DM.
+**Tabletop (stages 1, 2 and 3 built):**
+- Built: campaigns with a DM, invite links, players bring a character, a party panel (HP, AC, Initiative, conditions, Concentration from each sheet), chat with whispers, and dice rolled on the server (`src/lib/vtt/`, `src/lib/campaigns.ts`, `/campaigns`). The table refreshes by polling every 2 seconds.
+- Built (stage 2): battle maps (`src/lib/vtt/map.ts`, `src/lib/maps.ts`, `src/components/vtt/MapBoard.tsx`). The DM uploads an image (shrunk in the browser, stored apart from the tokens) or makes a blank grid, fits the grid (squares across, square size, shift), and shows one map to players while preparing others. Tokens snap to squares by creature size (Large 2×2 … Gargantuan 4×4, Tiny at half size), stay on the map, and show the feet moved while dragging (diagonals 5 ft, per the 2024 rules). Players move only their own character's token; the DM moves all, hides and reveals tokens, and adds party tokens in one click. Touch: drag, pinch to zoom; mouse: drag, wheel to zoom. On phones the table has Map, Chat and Party tabs.
+- Built (stage 3): combat (`src/lib/vtt/combat.ts` rules, `src/lib/combatStore.ts`, `src/app/campaigns/combatActions.ts`, `src/components/vtt/CombatPanel.tsx`, `TokenPanel.tsx`, `TargetBar.tsx`). The DM picks one of three modes per campaign:
+  - **By hand:** the app keeps the Initiative order, turns, Reactions, HP and conditions; everyone rolls in chat or with real dice and changes HP from the token panel.
+  - **App rolls, DM confirms** (default): attacks and saving throws are rolled by the app; damage waits in the DM's list (amounts can be changed) until applied.
+  - **Automatic:** the same rolls, applied at once.
+  - Rules applied: Initiative (one roll per group of identical monsters, Disadvantage when Surprised, ties by Dexterity); turns and rounds that skip creatures out of the fight; a character's turn start resets action, Bonus Action, Reaction and movement on their sheet. Attacks: natural 20 and 1, Critical Hits (doubled dice; features that crit on 19), Advantage and Disadvantage from conditions (Blinded, Invisible, Poisoned, Prone by distance, Restrained, Paralyzed/Unconscious auto-crit within 5 ft, and more), long range and an enemy within 5 ft for ranged attacks, reach and range from token distance, Half and Three-Quarters Cover. Damage: resistance, immunity and vulnerability (monsters from their stat block, characters from species, feats and Petrified), damage reduction, Temporary HP first, dropping to 0 HP and Dying on the sheet, Massive Damage. Saving throws: damage rolled once for all targets, half on a success, conditions on the targets (Paralyzed/Stunned/Unconscious fail Str and Dex saves; Restrained has Disadvantage on Dex; Dodge-style Advantage picked per target).
+  - Monsters: 322 SRD 5.2 stat blocks (`src/lib/rules/monstersSrd.ts`, generated from `docs/srd/11-monsters.md`) with their attacks and saving-throw effects parsed so the app can roll them. Players see only how hurt a monster looks (unhurt, hurt, bloodied, down), never its HP or AC. Hidden monsters and their rolls show to the DM only.
+  - Character HP changes go through a revision number on the play state, so a sheet open on a phone can't overwrite damage the DM just applied.
+  - Small sheet on the player's screen (`src/components/vtt/MySheet.tsx`): HP bar with Damage/Heal/Temp, AC, Initiative, Speed (movement left in a fight), Passive Perception, spell save DC, conditions, Concentration, Exhaustion, death saves, Action/Bonus Action/Reaction used this turn (the Reaction stays in step with the combat tracker), Heroic Inspiration, spell slots to tap, and attacks that start targeting. A Spells tab lists the spells the character can cast (the same lists as the sheet's Spells page, without unprepared spellbook spells). Cast spends a chosen slot (or none for cantrips, Rituals and free casts), starts Concentration (ending any other) and posts to the log, then goes to targeting for spells that attack or force a save. It can be minimized to one line or hidden; each device remembers. The full sheet opens in a large panel on the game screen (top-bar Sheet button), beside the chat.
+  - Starting above level 1 (SRD "Starting at Higher Levels"): creation has a Starting level (or the campaign's, set by the DM in DM tools). The level 1 build is saved, then each level is gained in turn with its normal choices (`src/lib/character/startLevel.ts`, `build` on the character). At the last level the character gets the least XP for that level and, if chosen, the extra money from the Starting Equipment at Higher Levels table (500 GP + 1d10 × 25 at 5–10, 5,000 + 1d10 × 250 at 11–16, 20,000 + 1d10 × 250 at 17–20). Suggested magic items are shown for the DM to hand out; the app doesn't pick them.
+  - Initiative from the small sheet: when a fight starts without your Initiative, the sheet shows Roll Initiative (or, By hand, a box for the total).
+  - Turn rules enforced for players during a fight (`src/lib/vtt/turnRules.ts`, applied by `turnGuard.ts` to sheet saves, the small sheet, casting, attacks, effects and token moves; the DM is never blocked): Action and Bonus Action only on your turn and once each; one Reaction until your next turn (off-turn attacks are Opportunity Attacks and take it); the Attack action's attacks (Extra Attack) counted, with Bonus Action or Reaction attacks picked on the target bar; spells take their casting time, longer casts and Rituals wait until after the fight, a slot spell outside your turn needs the Reaction, and only one spell slot per turn; leveled spells are cast (with a slot) before their attack or save is rolled; movement only on your turn and up to Speed (twice with Dash). Always: HP not above the maximum, no slots or limited uses beyond what the sheet has. A refused change shows why and the sheet goes back to the saved state. Not checked: Difficult Terrain, which feature allows a Bonus Action attack, Recharge.
+  - Dice animation: every roll at the table (chat dice, attacks, saves, Initiative) is thrown on everyone's screen, with the real results from the server. Each player can turn it off; it respects reduced motion.
+- Next: fog and spell areas (templates that pick targets); walls, light and DM extras. Not yet enforced: Difficult Terrain and moving through other creatures' spaces, Opportunity Attacks (the DM or player rolls them by hand), Recharge abilities and Legendary Action counts (shown in the stat block, not tracked), spell slots spent by attacks from the table (use the sheet).
 
 ### Rules the tabletop has to follow
 

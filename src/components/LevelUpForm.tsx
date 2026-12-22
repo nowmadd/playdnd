@@ -155,12 +155,35 @@ export function LevelUpForm({ character }: { character: Character }) {
     startTransition(async () => {
       const res = await levelUp(character.id, full);
       if (!res.ok) return setServerErrors(res.errors ?? ["Couldn't level up."]);
-      router.push(`/characters/${character.id}`);
-      router.refresh();
+      const next = res.next ?? `/characters/${character.id}`;
+      // Building to a starting level: the same page again for the next level.
+      if (next.endsWith("/level-up")) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        router.refresh();
+      } else {
+        router.push(next);
+        router.refresh();
+      }
     });
 
+  const goal = character.build;
   return (
     <div className="flex flex-col gap-4">
+      {goal && goal.targetLevel > character.level && (
+        <div className="rounded-xl border border-accent/50 bg-accent/10 p-3 text-sm">
+          <div className="font-semibold">
+            Building a level {goal.targetLevel} character: level {character.level + 1} of {goal.targetLevel}
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2">
+            <div className="h-full bg-accent" style={{ width: `${(character.level / goal.targetLevel) * 100}%` }} />
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            Each level is gained the normal way, with its choices. When you reach level {goal.targetLevel} you get the XP for it
+            {goal.extraGold ? " and the extra starting money" : ""}
+            {goal.campaignId ? ", then go back to the campaign" : ""}. You can stop and come back: the sheet has a &ldquo;Continue to level {goal.targetLevel}&rdquo; button.
+          </p>
+        </div>
+      )}
       <header className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-surface-2 via-surface to-background p-5">
         <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-60 w-60 rounded-full bg-accent/15 blur-3xl" />
         <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-accent">Level up</p>

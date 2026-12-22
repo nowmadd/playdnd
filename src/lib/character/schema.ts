@@ -120,12 +120,16 @@ export interface Character extends CharacterInput {
   level: number;
   /** HP, conditions and spent resources during play (see play.ts). Kept apart from the build so editing doesn't reset it. */
   play?: PlayState;
+  /** Goes up on every save of `play`, so a stale sheet can't overwrite a newer change (from the DM's table). */
+  playRev?: number;
   /** Portrait as a small JPEG/PNG/WebP data URL (resized in the browser before upload). */
   portrait?: string;
   /** Choices made at each level gained (entry 0 is level 2). See advancement.ts. */
   advancement?: LevelUp[];
   /** Spell lists changed during play (rests). They replace the built lists. */
   current?: CurrentSpells;
+  /** Being built to a higher starting level (see startLevel.ts). */
+  build?: { targetLevel: number; campaignId?: string; extraGold?: boolean };
   createdAt: string;
   updatedAt: string;
 }

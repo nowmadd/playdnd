@@ -9,7 +9,7 @@ import { ABILITIES, type Ability, type Skill } from "../rules/types";
 import { itemSchema } from "./items";
 import type { Attack, DerivedStats, Part, Resource } from "./rules";
 
-const CONDITION_IDS = CONDITIONS.map((c) => c.id).filter((id) => id !== "exhaustion") as [ConditionId, ...ConditionId[]];
+export const CONDITION_IDS = CONDITIONS.map((c) => c.id).filter((id) => id !== "exhaustion") as [ConditionId, ...ConditionId[]];
 
 export const playStateSchema = z.object({
   /** Current HP; absent means full. */
@@ -88,7 +88,20 @@ export const playStateSchema = z.object({
   underwater: z.boolean().optional(),
   /** What's been used since the start of the character's turn. */
   turn: z
-    .object({ action: z.boolean().optional(), bonus: z.boolean().optional(), reaction: z.boolean().optional(), object: z.boolean().optional(), dash: z.boolean().optional(), moved: z.number().int().min(0).max(10000).optional() })
+    .object({
+      action: z.boolean().optional(),
+      bonus: z.boolean().optional(),
+      reaction: z.boolean().optional(),
+      object: z.boolean().optional(),
+      dash: z.boolean().optional(),
+      moved: z.number().int().min(0).max(10000).optional(),
+      /** Attacks made with this turn's Attack action (Extra Attack allows more than one). */
+      attacks: z.number().int().min(0).max(10).optional(),
+      /** A spell slot was spent on a spell this turn (only one per turn). */
+      slotSpell: z.boolean().optional(),
+      /** The spell cast this turn: its further attack rolls (more beams or rays) come with it. */
+      cast: z.string().max(80).optional(),
+    })
     .optional(),
 });
 
@@ -359,7 +372,9 @@ export const leaveWildShape = (p: PlayState): PlayState => {
 
 export function spendSlot(p: PlayState, key: string, max: number, amount = 1): PlayState {
   const used = Math.max(0, Math.min(max, (p.slotsUsed[key] ?? 0) + amount));
-  return { ...(amount > 0 ? backInAction(p) : p), slotsUsed: { ...p.slotsUsed, [key]: used } };
+  const next = { ...(amount > 0 ? backInAction(p) : p), slotsUsed: { ...p.slotsUsed, [key]: used } };
+  // One spell slot per turn: remember it was spent during this turn.
+  return amount > 0 && used > (p.slotsUsed[key] ?? 0) && p.turn ? { ...next, turn: { ...p.turn, slotSpell: true } } : next;
 }
 
 export const slotKey = (slot: { level: number; pact?: boolean }) => (slot.pact ? "pact" : String(slot.level));

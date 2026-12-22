@@ -18,6 +18,8 @@ import {
 import type { CharacterInput } from "@/lib/character/schema";
 import { RARE_LANGUAGES, getBackground, getClass, getFeat, getSpecies } from "@/lib/rules";
 import { AbilitiesStep, BackgroundStep, ClassStep, DetailsStep, EquipmentStep, SkillsStep, SpeciesStep, SpellsStep, UNASSIGNED } from "./steps";
+import { inputClass } from "./ui";
+import { extraMoney, startXp, suggestedItems } from "@/lib/character/startLevel";
 
 const STEP_LABELS: Record<Step | "review", string> = {
   class: "Class",
@@ -166,7 +168,9 @@ function fromSaved(saved: CharacterInput): CharacterInput {
 }
 
 /** Create a character, or edit one when `initial` and `characterId` are given. */
-export function CharacterWizard({ initial, characterId }: { initial?: CharacterInput; characterId?: string } = {}) {
+export function CharacterWizard({ initial, characterId, start }: { initial?: CharacterInput; characterId?: string; start?: WizardStart } = {}) {
+  const [startLevel, setStartLevel] = useState(start?.level ?? 1);
+  const [extraGold, setExtraGold] = useState(start?.extraGold ?? false);
   const [draft, setDraft] = useState<CharacterInput>(() => (initial ? fromSaved(initial) : EMPTY));
   // Editing opens on the first step that needs attention, or on Review if nothing does.
   const [step, setStep] = useState<WizardStep>(() => {
@@ -198,7 +202,7 @@ export function CharacterWizard({ initial, characterId }: { initial?: CharacterI
   const save = () =>
     startSaving(async () => {
       setSaveErrors([]);
-      const result = await saveCharacter(draft, characterId);
+      const result = await saveCharacter(draft, characterId, characterId ? undefined : { level: startLevel, extraGold: startLevel >= 5 && extraGold, ...(start?.campaignId ? { campaignId: start.campaignId } : {}) });
       // On success the server redirects to the new sheet, so we only get here on failure.
       if (result && !result.ok) setSaveErrors(result.errors);
     });
@@ -207,6 +211,7 @@ export function CharacterWizard({ initial, characterId }: { initial?: CharacterI
 
   return (
     <div className="flex flex-col gap-6">
+      {!characterId && <StartLevel start={start} level={startLevel} setLevel={setStartLevel} extraGold={extraGold} setExtraGold={setExtraGold} />}
       <ol className="flex flex-wrap gap-2">
         {ALL_STEPS.map((s, i) => {
           const done = s !== "review" && errorsFor(s).length === 0;
@@ -268,7 +273,7 @@ export function CharacterWizard({ initial, characterId }: { initial?: CharacterI
               disabled={saving || errors.length > 0}
               className="rounded-md bg-accent px-5 py-2 font-semibold text-background hover:bg-accent-strong disabled:opacity-50"
             >
-              {saving ? "Saving…" : characterId ? "Save changes" : "Save character"}
+              {saving ? "Saving…" : characterId ? "Save changes" : startLevel > 1 ? `Save and go to level ${startLevel}` : "Save character"}
             </button>
           ) : (
             <button
@@ -282,6 +287,52 @@ export function CharacterWizard({ initial, characterId }: { initial?: CharacterI
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Where a new character starts: level 1, a level the player picks, or the level the campaign set. */
+export interface WizardStart {
+  level: number;
+  extraGold: boolean;
+  campaignId?: string;
+  campaignName?: string;
+}
+
+function StartLevel({ start, level, setLevel, extraGold, setExtraGold }: { start?: WizardStart; level: number; setLevel: (n: number) => void; extraGold: boolean; setExtraGold: (on: boolean) => void }) {
+  const money = extraMoney(level);
+  const items = suggestedItems(level);
+  if (start?.campaignId) {
+    return (
+      <div className="rounded-xl border border-accent/50 bg-accent/10 p-3 text-sm">
+        Making a character for <strong>{start.campaignName}</strong>, starting at <strong>level {start.level}</strong>
+        {start.level >= 5 && start.extraGold && money ? `, with extra starting money (${money.label})` : ""}.
+        {start.level > 1 && <span className="text-muted"> Build level 1 here; after saving you gain each level in turn, then go back to the campaign.</span>}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3 text-sm">
+      <label className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">Starting level</span>
+        <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className={`${inputClass} w-auto py-1`}>
+          {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>Level {n}{n === 1 ? " (new adventurer)" : ""}</option>
+          ))}
+        </select>
+      </label>
+      {level > 1 && (
+        <p className="text-xs text-muted">
+          Build the character at level 1 first. After saving you gain each level in turn (Hit Points, subclass, feats, spells), and start with {startXp(level).toLocaleString("en-US")} XP.
+          {items ? ` Your DM might also give you magic items (the guide suggests ${items}).` : ""}
+        </p>
+      )}
+      {money && (
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={extraGold} onChange={(e) => setExtraGold(e.target.checked)} />
+          Extra starting money for level {level}: {money.label} (if your DM allows it)
+        </label>
+      )}
     </div>
   );
 }

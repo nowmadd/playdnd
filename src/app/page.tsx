@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InstallApp } from "@/components/InstallApp";
 import { APP_NAME } from "@/lib/app";
 
 const STEPS = [
@@ -16,12 +17,18 @@ export default function Home() {
           Your table, <span className="text-accent">anywhere</span>.
         </h1>
         <p className="max-w-xl text-lg text-muted">
-          {APP_NAME} is a virtual tabletop for fifth-edition fantasy games. Start by building your hero with the 2024
-          rules. Maps, tokens and live play are coming next.
+          {APP_NAME} is a virtual tabletop for fifth-edition fantasy games. Build your hero with the 2024 rules, then
+          join your group&apos;s campaign: a shared map, tokens, chat and dice, on a computer or a phone.
         </p>
-        <Link href="/characters/new" className="rounded-md bg-accent px-5 py-2.5 font-semibold text-background hover:bg-accent-strong">
-          Create a character
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/characters/new" className="rounded-md bg-accent px-5 py-2.5 font-semibold text-background hover:bg-accent-strong">
+            Create a character
+          </Link>
+          <Link href="/campaigns" className="rounded-md border border-border px-5 py-2.5 font-semibold hover:border-accent">
+            Campaigns
+          </Link>
+        </div>
+        <InstallApp className="w-full max-w-xl" />
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -33,8 +33,19 @@ async function Sheet({ params }: { params: Promise<{ id: string }> }) {
   const character = await getCharacter(user.id, id);
   if (!character) notFound();
 
+  const goal = character.build;
   return (
     <>
+      {goal && goal.targetLevel > character.level && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/50 bg-accent/10 p-3 text-sm">
+          <span>
+            This character is being built to start at <strong>level {goal.targetLevel}</strong> (now level {character.level}).
+          </span>
+          <Link href={`/characters/${character.id}/level-up`} className="rounded-md bg-accent px-4 py-2 font-semibold text-background hover:bg-accent-strong">
+            Continue to level {goal.targetLevel}
+          </Link>
+        </div>
+      )}
       <div className="flex justify-end">
         <Link
           href={`/characters/${character.id}/edit`}
@@ -48,6 +59,7 @@ async function Sheet({ params }: { params: Promise<{ id: string }> }) {
         level={character.level}
         characterId={character.id}
         play={character.play}
+        playRev={character.playRev ?? 0}
         portrait={character.portrait}
         advancement={character.advancement ?? []}
         current={character.current}
