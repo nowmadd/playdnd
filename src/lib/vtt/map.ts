@@ -40,6 +40,8 @@ export interface MapToken {
   conditions?: string[];
   /** What players see instead of a monster's HP. */
   health?: Health;
+  /** A picture the DM uploaded (see lib/tokenImages.ts); a character's token shows its portrait instead. */
+  imageId?: string;
 }
 
 export type Health = "unhurt" | "hurt" | "bloodied" | "down";

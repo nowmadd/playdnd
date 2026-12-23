@@ -6,8 +6,17 @@ import { deriveStats } from "../character/rules";
 import type { Character } from "../character/schema";
 import { getSpecies } from "../rules";
 import { CONDITIONS } from "../rules/conditions";
+import { tableFeatures } from "./features";
+import { spellActions } from "./spellActions";
 import { castableSpells } from "./spells";
 import type { PartyCard } from "./table";
+
+/** A short fingerprint of a long string (FNV-1a), to tell versions of a picture apart. */
+function fingerprint(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return `${h.toString(36)}${s.length.toString(36)}`;
+}
 
 /** A character's sheet numbers with play state applied (conditions, Exhaustion, items), as the sheet shows them. */
 export function sheetOf(c: Character, play: PlayState = c.play ?? emptyPlay()) {
@@ -47,8 +56,23 @@ export function partyCard(c: Character & { ownerId: string }, ownerName: string)
     dead: play.dead,
     stable: play.stable,
     deathSaves: play.deathSaves,
-    attacks: s.attacks.filter((a) => a.attack !== undefined || a.save).map((a) => ({ name: a.name, bonus: a.attack, damage: a.damage, range: a.range, ...(a.save ? { save: a.save } : {}) })),
+    attacks: [
+      ...s.attacks.filter((a) => a.attack !== undefined || a.save).map((a) => ({ name: a.name, bonus: a.attack, damage: a.damage, range: a.range, ...(a.save ? { save: a.save } : {}) })),
+      ...spellActions(castableSpells(input, level, s.featureSpells), s, play).map((a) => ({
+        name: a.name,
+        bonus: a.bonus,
+        damage: a.damage,
+        range: a.range,
+        spell: a.spell,
+        ...(a.save ? { save: a.save } : {}),
+        ...(a.hit === "auto" ? { auto: true } : {}),
+        ...(a.later ? { later: a.later } : {}),
+        ...(a.note ? { note: a.note } : {}),
+      })),
+    ],
     spellDc: s.spell?.saveDc ?? s.otherCasting[0]?.saveDc,
+    features: tableFeatures(s.resources, play),
+    ...(c.portrait ? { portrait: fingerprint(c.portrait) } : {}),
     slots: s.spellSlots.map((k) => {
       const key = slotKey(k);
       return { key, level: k.level, count: k.count, used: Math.min(k.count, play.slotsUsed[key] ?? 0), ...(k.pact ? { pact: true } : {}) };

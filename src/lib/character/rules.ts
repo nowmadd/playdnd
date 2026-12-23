@@ -535,7 +535,7 @@ function resourcesFor(input: EffectiveInput, modifiers: AbilityScores, pb: numbe
   const sp = getSpecies(input.speciesId);
   const list: Resource[] = [];
   for (const pool of hitDicePools(classes)) {
-    list.push({ name: pool.name, value: `${pool.count}d${pool.die}`, source: pool.sources.join(", "), recharge: "Long Rest (regain all)", uses: pool.count, reset: "long" });
+    list.push({ name: pool.name, value: `${pool.count}d${pool.die}`, source: pool.sources.join(", "), recharge: "Spend on a Short Rest to heal; all back on a Long Rest", uses: pool.count, reset: "long" });
   }
   const add = (source: string, name: string, value: string, recharge?: string, track?: Tracking) =>
     list.push({ name, value, source, recharge, ...track });

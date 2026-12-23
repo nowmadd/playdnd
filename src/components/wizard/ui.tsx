@@ -99,8 +99,10 @@ export function SkillPicker({
   );
 }
 
-export const inputClass =
-  "w-full rounded-md border border-border bg-surface-2 px-3 py-2 text-foreground placeholder:text-muted focus:border-accent focus:outline-none";
+/** An input's look without a width, for fields that set their own (w-16, w-auto…). */
+export const inputBase = "rounded-md border border-border bg-surface-2 px-3 py-2 text-foreground placeholder:text-muted focus:border-accent focus:outline-none";
+/** A full-width input. Don't add another width to it: which one wins depends on CSS order; use inputBase. */
+export const inputClass = `w-full ${inputBase}`;
 
 /** Pick exactly `count` values from a list of strings (tools, languages). Single picks swap on click. */
 export function ChipPicker({

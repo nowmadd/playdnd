@@ -5,6 +5,7 @@ import { getDb } from "./db";
 import type { CombatMode } from "./vtt/combat";
 import type { RollResult } from "./vtt/dice";
 import { MAX_MEMBERS, visibleFilter, type CampaignView, type TableEvent, type TableMember } from "./vtt/table";
+import { notifyTables } from "./realtime";
 
 // Data access for campaigns and their table log. Reads and writes check membership in the
 // query itself, so someone outside a campaign can't read or change it even with its id.
@@ -131,6 +132,7 @@ export async function joinCampaign(user: { id: string; name: string }, code: str
 
 /** A player leaves (the DM can't leave; they delete the campaign instead). */
 export async function leaveCampaign(user: { id: string; name: string }, id: string): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   const result = await campaigns().updateOne({ _id, "members.userId": user.id }, { $pull: { members: { userId: user.id } }, $set: { updatedAt: new Date() } });
@@ -139,6 +141,7 @@ export async function leaveCampaign(user: { id: string; name: string }, id: stri
 }
 
 export async function removeMember(dm: { id: string; name: string }, id: string, memberId: string): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   const doc = await campaigns().findOne({ _id, dmId: dm.id });
@@ -151,6 +154,7 @@ export async function removeMember(dm: { id: string; name: string }, id: string,
 
 /** Bring a character to the table (or none). The caller checks the character belongs to the user. */
 export async function setMemberCharacter(userId: string, id: string, characterId: string | null): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   const result = await campaigns().updateOne(
@@ -161,9 +165,17 @@ export async function setMemberCharacter(userId: string, id: string, characterId
 }
 
 export async function setCombatMode(dmId: string, id: string, mode: CombatMode): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   return (await campaigns().updateOne({ _id, dmId }, { $set: { combatMode: mode } })).matchedCount === 1;
+}
+
+/** A campaign's combat mode, for server code that has only its id. */
+export async function combatModeOf(id: string): Promise<CombatMode> {
+  const _id = oid(id);
+  const doc = _id ? await campaigns().findOne({ _id }, { projection: { combatMode: 1 } }) : null;
+  return doc?.combatMode ?? "confirm";
 }
 
 /** Campaigns a character plays in (to find a fight it's in). */
@@ -173,6 +185,7 @@ export async function campaignIdsWithCharacter(characterId: string): Promise<str
 }
 
 export async function setStartLevel(dmId: string, id: string, startLevel: number, extraGold: boolean): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   return (await campaigns().updateOne({ _id, dmId }, { $set: { startLevel, extraGold } })).matchedCount === 1;
@@ -180,6 +193,7 @@ export async function setStartLevel(dmId: string, id: string, startLevel: number
 
 /** Show a map to the table (or none). The caller checks the map belongs to the campaign. */
 export async function setActiveMap(dmId: string, id: string, mapId: string | null): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   const result = mapId
@@ -189,6 +203,7 @@ export async function setActiveMap(dmId: string, id: string, mapId: string | nul
 }
 
 export async function renameCampaign(dmId: string, id: string, name: string): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   return (await campaigns().updateOne({ _id, dmId }, { $set: { name, updatedAt: new Date() } })).matchedCount === 1;
@@ -202,14 +217,16 @@ export async function resetInvite(dmId: string, id: string): Promise<boolean> {
 }
 
 export async function deleteCampaign(dmId: string, id: string): Promise<boolean> {
+  notifyTables(id);
   const _id = oid(id);
   if (!_id) return false;
   const result = await campaigns().deleteOne({ _id, dmId });
-  if (result.deletedCount === 1) await Promise.all([events().deleteMany({ campaignId: _id }), getDb().collection("campaign_maps").deleteMany({ campaignId: _id }), getDb().collection("campaign_combat").deleteMany({ campaignId: _id })]);
+  if (result.deletedCount === 1) await Promise.all([events().deleteMany({ campaignId: _id }), getDb().collection("campaign_maps").deleteMany({ campaignId: _id }), getDb().collection("campaign_combat").deleteMany({ campaignId: _id }), getDb().collection("campaign_token_images").deleteMany({ campaignId: _id })]);
   return result.deletedCount === 1;
 }
 
 export async function addEvent(campaignId: string, e: Omit<EventDoc, "campaignId" | "at">): Promise<TableEvent> {
+  notifyTables(campaignId);
   const doc: EventDoc = { ...e, campaignId: new ObjectId(campaignId), at: new Date() };
   if (!doc.to) delete doc.to;
   if (!doc.roll) delete doc.roll;

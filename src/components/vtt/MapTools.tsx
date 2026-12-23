@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { addPartyTokens, addToken, clearMapImage, newMap, removeMap, saveMap, showMap } from "@/app/campaigns/mapActions";
-import { inputClass } from "@/components/wizard/ui";
+import { inputBase, inputClass } from "@/components/wizard/ui";
 import { MAX_IMAGE_CHARS, SIZES, TOKEN_COLORS, type MapGrid, type MapSummary, type MapView, type TokenSize } from "@/lib/vtt/map";
 
 const button = "rounded-md bg-accent px-3 py-2 text-sm font-semibold text-background hover:bg-accent-strong disabled:opacity-50";
@@ -74,7 +74,7 @@ export function MapBar({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {maps.length > 0 && (
-          <select value={map?.id ?? ""} onChange={(e) => onView(e.target.value || undefined)} aria-label="Map you're looking at" className={`${inputClass} w-auto max-w-56`}>
+          <select value={map?.id ?? ""} onChange={(e) => onView(e.target.value || undefined)} aria-label="Map you're looking at" className={`${inputBase} w-auto max-w-56`}>
             {!map && <option value="">Pick a map</option>}
             {maps.map((m) => (
               <option key={m.id} value={m.id}>
@@ -165,18 +165,18 @@ function NewMap({ campaignId, onDone }: { campaignId: string; onDone: (mapId: st
       {file ? (
         <label className="flex flex-col gap-1 text-sm">
           How many squares wide is the image?
-          <input type="number" min={1} max={120} value={across} onChange={(e) => setAcross(Number(e.target.value))} className={`${inputClass} w-28`} />
+          <input type="number" min={1} max={120} value={across} onChange={(e) => setAcross(Number(e.target.value))} className={`${inputBase} w-28`} />
           <span className="text-xs text-muted">Count the squares along the top edge. You can fine-tune the grid afterwards in Map settings.</span>
         </label>
       ) : (
         <div className="flex gap-3">
           <label className="flex flex-col gap-1 text-sm">
             Squares across
-            <input type="number" min={1} max={120} value={cols} onChange={(e) => setCols(Number(e.target.value))} className={`${inputClass} w-24`} />
+            <input type="number" min={1} max={120} value={cols} onChange={(e) => setCols(Number(e.target.value))} className={`${inputBase} w-24`} />
           </label>
           <label className="flex flex-col gap-1 text-sm">
             Squares down
-            <input type="number" min={1} max={120} value={rows} onChange={(e) => setRows(Number(e.target.value))} className={`${inputClass} w-24`} />
+            <input type="number" min={1} max={120} value={rows} onChange={(e) => setRows(Number(e.target.value))} className={`${inputBase} w-24`} />
           </label>
         </div>
       )}
@@ -217,7 +217,7 @@ function MapSettings({ campaignId, map, onChanged, onDeleted }: { campaignId: st
   const num = (label: string, value: number, onChange: (n: number) => void, step = 1, hint?: string) => (
     <label className="flex flex-col gap-1 text-sm">
       {label}
-      <input type="number" step={step} value={Math.round(value * 100) / 100} onChange={(e) => onChange(Number(e.target.value))} className={`${inputClass} w-28`} />
+      <input type="number" step={step} value={Math.round(value * 100) / 100} onChange={(e) => onChange(Number(e.target.value))} className={`${inputBase} w-28`} />
       {hint && <span className="text-xs text-muted">{hint}</span>}
     </label>
   );
@@ -302,11 +302,11 @@ function AddToken({ campaignId, map, onChanged }: { campaignId: string; map: Map
         <div className="flex flex-wrap gap-3">
           <label className="flex flex-col gap-1 text-sm">
             Name
-            <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={40} placeholder="Goblin 1" className={`${inputClass} w-44`} />
+            <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={40} placeholder="Goblin 1" className={`${inputBase} w-44`} />
           </label>
           <label className="flex flex-col gap-1 text-sm">
             Size
-            <select value={size} onChange={(e) => setSize(e.target.value as TokenSize)} className={`${inputClass} w-auto`}>
+            <select value={size} onChange={(e) => setSize(e.target.value as TokenSize)} className={`${inputBase} w-auto`}>
               {SIZES.map((s) => (
                 <option key={s}>{s}</option>
               ))}

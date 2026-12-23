@@ -5,6 +5,7 @@ import { advanceCurrent, type CurrentSpells, type LevelUp } from "./character/ad
 import type { PlayState } from "./character/play";
 import type { Character, CharacterInput } from "./character/schema";
 import type { BuildGoal } from "./character/startLevel";
+import { notifyCharacterTables } from "./realtime";
 
 // Data access layer for characters. Every query is scoped to the owner's
 // user id, so one user can never read or change another user's characters.
@@ -62,6 +63,7 @@ export async function insertCharacter(userId: string, input: CharacterInput, bui
 
 /** The character reached its starting level: stop guiding it there. */
 export async function clearBuild(userId: string, id: string): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   return (await collection().updateOne({ _id: new ObjectId(id), userId }, { $unset: { build: "" } })).matchedCount === 1;
 }
@@ -71,6 +73,7 @@ export async function clearBuild(userId: string, id: string): Promise<boolean> {
  * `resetCurrent` drops spell lists changed during play, so edits to a level 1 character's spells show.
  */
 export async function updateCharacter(userId: string, id: string, input: CharacterInput, resetCurrent = false): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId },
@@ -85,6 +88,7 @@ export async function updateCharacter(userId: string, id: string, input: Charact
  * changed during play, if there are any.
  */
 export async function pushLevel(userId: string, id: string, fromLevel: number, choice: LevelUp, primary: string, current?: CurrentSpells): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const set: Record<string, unknown> = { level: fromLevel + 1, updatedAt: new Date() };
   const next = advanceCurrent(current, choice, primary);
@@ -98,6 +102,7 @@ export async function pushLevel(userId: string, id: string, fromLevel: number, c
 
 /** Remove the last level gained. Spell lists changed during play go back to the built ones. */
 export async function popLevel(userId: string, id: string, fromLevel: number): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id) || fromLevel < 2) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, level: fromLevel },
@@ -112,11 +117,13 @@ export async function popLevel(userId: string, id: string, fromLevel: number): P
  * made elsewhere (damage from the DM's table) can't overwrite it.
  */
 export async function updatePlay(userId: string, id: string, play: PlayState, baseRev?: number): Promise<boolean> {
+  notifyCharacterTables(id);
   return (await savePlayAt(userId, id, play, baseRev)) !== null;
 }
 
 /** Like updatePlay; returns the new revision, or null if the character is gone or the revision moved on. */
 export async function savePlayAt(userId: string, id: string, play: PlayState, baseRev?: number): Promise<number | null> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return null;
   const rev = baseRev === undefined ? {} : baseRev === 0 ? { $or: [{ playRev: { $exists: false } }, { playRev: 0 }] } : { playRev: baseRev };
   const after = await collection().findOneAndUpdate(
@@ -139,6 +146,7 @@ export async function getPlayState(userId: string, id: string): Promise<{ play?:
  * state and the character; it's tried again if the player saved in between. Null if it never stuck.
  */
 export async function modifyPlay(ownerId: string, id: string, change: (play: PlayState | undefined, character: Character) => PlayState | null, tries = 4): Promise<PlayState | null> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return null;
   for (let i = 0; i < tries; i++) {
     const doc = await collection().findOne({ _id: new ObjectId(id), userId: ownerId });
@@ -155,6 +163,7 @@ export async function modifyPlay(ownerId: string, id: string, change: (play: Pla
  * window is still open in the stored play state, so a stale or replayed request changes nothing.
  */
 export async function updatePreparedSpells(userId: string, id: string, prepared: string[], classId: string, primary: string, onlyClass = true): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   // A single-class character's window closes; a multiclass one closes for this class only.
   const path = classId === primary ? "current.prepared" : `current.classes.${classId}.prepared`;
@@ -169,6 +178,7 @@ export async function updatePreparedSpells(userId: string, id: string, prepared:
 
 /** Save a swapped cantrip list (Wizard, after a Long Rest) while the rest's window is open. */
 export async function updateCurrentCantrips(userId: string, id: string, cantrips: string[], classId: string, primary: string): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, "play.prepare": "longRest" },
@@ -187,6 +197,7 @@ export async function updateRestChoices(
   change: { weaponMasteries?: string[]; picks?: Record<string, string[]>; spellMastery?: string[]; speciesCantrip?: string },
   done: string[],
 ): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const set: Record<string, unknown> = { updatedAt: new Date() };
   if (change.weaponMasteries) set["current.weaponMasteries"] = change.weaponMasteries;
@@ -202,6 +213,7 @@ export async function updateRestChoices(
 
 /** Fill in class-choice picks that were owed (checked by the caller); only matches while the old picks are unchanged. */
 export async function fillChoicePicks(userId: string, id: string, choiceId: string, picks: string[], overridden: boolean, before: string[]): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const key = `current.picks.${choiceId}`;
   const result = await collection().updateOne(
@@ -216,6 +228,7 @@ export async function fillChoicePicks(userId: string, id: string, choiceId: stri
  * Only matches while the coins on hand are still `gold` (absent: never set), so two clicks can't pay once.
  */
 export async function copySpells(userId: string, id: string, into: "spellbook" | "backupBook", spellIds: string[], gold: number, goldSet: boolean, cost: number): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().updateOne(
     { _id: new ObjectId(id), userId, "play.gold": goldSet ? gold : { $exists: false } },
@@ -224,8 +237,16 @@ export async function copySpells(userId: string, id: string, into: "spellbook" |
   return result.matchedCount === 1;
 }
 
+/** A character's portrait, for its token at a table (the caller checks the viewer is at that table). */
+export async function getPortrait(id: string): Promise<string | null> {
+  const _id = ObjectId.isValid(id) ? new ObjectId(id) : null;
+  if (!_id) return null;
+  return (await collection().findOne({ _id }, { projection: { portrait: 1 } }))?.portrait ?? null;
+}
+
 /** Set or clear (null) a character's portrait. */
 export async function updatePortrait(userId: string, id: string, portrait: string | null): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const filter = { _id: new ObjectId(id), userId };
   const result = portrait ? await collection().updateOne(filter, { $set: { portrait } }) : await collection().updateOne(filter, { $unset: { portrait: "" } });
@@ -233,6 +254,7 @@ export async function updatePortrait(userId: string, id: string, portrait: strin
 }
 
 export async function removeCharacter(userId: string, id: string): Promise<boolean> {
+  notifyCharacterTables(id);
   if (!ObjectId.isValid(id)) return false;
   const result = await collection().deleteOne({ _id: new ObjectId(id), userId });
   return result.deletedCount === 1;

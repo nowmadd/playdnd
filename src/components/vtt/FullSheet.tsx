@@ -12,7 +12,7 @@ const CharacterSheet = lazy(() => import("@/components/CharacterSheet").then((m)
  * bar and the chat stay usable. Changes save as usual, and damage from the table shows up within a
  * few seconds (the sheet checks for it).
  */
-export function FullSheet({ characterId, onClose, besideChat }: { characterId: string; onClose: () => void; besideChat: boolean }) {
+export function FullSheet({ characterId, onClose, besideChat }: { characterId: string; onClose: () => void; besideChat: string }) {
   const [character, setCharacter] = useState<Character | { error: string }>();
 
   useEffect(() => {
@@ -38,7 +38,7 @@ export function FullSheet({ characterId, onClose, besideChat }: { characterId: s
   return (
     <aside
       aria-label="Character sheet"
-      className={`absolute inset-x-0 bottom-0 z-30 flex h-[85dvh] flex-col rounded-t-2xl border border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur lg:bottom-3 lg:left-3 lg:top-[calc(4.5rem+env(safe-area-inset-top))] lg:h-auto lg:rounded-xl lg:pb-0 ${besideChat ? "lg:right-[396px]" : "lg:right-3"}`}
+      className={`absolute inset-x-0 bottom-0 z-30 flex h-[85dvh] flex-col rounded-t-2xl border border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur lg:bottom-3 lg:left-3 lg:top-[calc(4.5rem+env(safe-area-inset-top))] lg:h-auto lg:rounded-xl lg:pb-0 ${besideChat || "lg:right-3"}`}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-4 pr-1">
         <span className="min-w-0 flex-1 truncate font-display font-semibold">{character && !("error" in character) ? character.name : "Character sheet"}</span>

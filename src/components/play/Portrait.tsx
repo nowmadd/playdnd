@@ -2,21 +2,10 @@
 
 import { useRef, useState, useTransition } from "react";
 import { savePortrait } from "@/app/characters/actions";
+import { squareImage } from "@/lib/squareImage";
 
-const SIZE = 320;
-
-/** Crop the image to a centered square, scale it to SIZE px and encode it as JPEG (~20–40 KB). */
-async function resize(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const side = Math.min(bitmap.width, bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = SIZE;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("no canvas");
-  ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, SIZE, SIZE);
-  bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.85);
-}
+/** A centered square at 320 px as JPEG (~20–40 KB). */
+const resize = (file: File) => squareImage(file, 320);
 
 /** The character's portrait; the owner can tap it to upload or remove one. Falls back to initials. */
 export function Portrait({ characterId, name, initial, level, className = "" }: { characterId?: string; name: string; initial?: string; level: number; className?: string }) {

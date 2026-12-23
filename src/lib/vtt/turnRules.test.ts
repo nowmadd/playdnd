@@ -78,4 +78,16 @@ describe("turn rules", () => {
     // A save from an older sheet that didn't mark it gets marked.
     expect(markSlotSpell(p, { ...p, slotsUsed: { "1": 1 } }, mine).turn?.slotSpell).toBe(true);
   });
+
+  it("allows one Death Saving Throw, on your own turn", () => {
+    const dying = { ...fresh(), hp: 0 };
+    const rolled = (p: PlayState, success: boolean): PlayState => ({ ...p, deathSaves: { ...p.deathSaves, [success ? "successes" : "failures"]: p.deathSaves[success ? "successes" : "failures"] + 1 }, turn: { ...p.turn, deathSave: true } });
+    expect(checkPlayChange(dying, rolled(dying, false), limits, theirs)).toMatch(/isn't your turn/);
+    expect(checkPlayChange(dying, rolled(dying, true), limits, theirs)).toMatch(/isn't your turn/);
+    const once = rolled(dying, true);
+    expect(checkPlayChange(dying, once, limits, mine)).toBeUndefined();
+    expect(checkPlayChange(once, rolled(once, true), limits, mine)).toMatch(/already rolled/);
+    // Outside a fight there are no turns to wait for.
+    expect(checkPlayChange(dying, rolled(dying, true), limits)).toBeUndefined();
+  });
 });

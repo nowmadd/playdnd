@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { savePlay } from "@/app/characters/actions";
 import { emptyPlay, settle, type PlayState } from "@/lib/character/play";
+import { TABLE_CHANGED } from "@/lib/vtt/table";
 
 interface PlayContextValue {
   play: PlayState;
@@ -108,9 +109,12 @@ export function PlayProvider({ characterId, initial, initialRev = 0, children }:
     };
     const timer = setInterval(check, CHECK_MS);
     document.addEventListener("visibilitychange", check);
+    // At the table, check as soon as it hears of a change.
+    window.addEventListener(TABLE_CHANGED, check);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
+      window.removeEventListener(TABLE_CHANGED, check);
     };
   }, [characterId, show]);
 

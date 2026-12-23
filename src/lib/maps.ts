@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { ObjectId, type WithId } from "mongodb";
 import { getDb } from "./db";
 import { MAX_MAPS, MAX_TOKENS, clampToMap, tokensFor, type MapGrid, type MapSummary, type MapToken, type MapView } from "./vtt/map";
+import { notifyTables } from "./realtime";
 
 // Battle maps of a campaign. Who may do what is checked by the caller against the campaign
 // (DM or member); every query here also matches the campaign id, so a map id from another
@@ -81,6 +82,7 @@ export async function getMapImage(campaignId: string, mapId: string): Promise<{ 
 }
 
 export async function createMap(campaignId: string, name: string, grid: MapGrid): Promise<string | null> {
+  notifyTables(campaignId);
   const c = oid(campaignId);
   if (!c) return null;
   await ensureIndexes();
@@ -92,6 +94,7 @@ export async function createMap(campaignId: string, name: string, grid: MapGrid)
 
 /** Change the name or grid. Tokens pushed off a smaller grid move back onto it. */
 export async function updateMap(campaignId: string, mapId: string, name: string, grid: MapGrid): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   const doc = await maps().findOne(k, { projection: { tokens: 1 } });
@@ -102,6 +105,7 @@ export async function updateMap(campaignId: string, mapId: string, name: string,
 
 /** Replace the image; the grid is set by the caller in the same step. */
 export async function setMapImage(campaignId: string, mapId: string, dataUrl: string, width: number, height: number, grid: MapGrid): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   const doc = await maps().findOne(k, { projection: { tokens: 1 } });
@@ -116,18 +120,21 @@ export async function setMapImage(campaignId: string, mapId: string, dataUrl: st
 }
 
 export async function removeMapImage(campaignId: string, mapId: string): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   return (await maps().updateOne(k, { $unset: { image: "", imageWidth: "", imageHeight: "", imageVersion: "" }, $set: { offsetX: 0, offsetY: 0, cell: 70 }, ...bump() })).matchedCount === 1;
 }
 
 export async function deleteMap(campaignId: string, mapId: string): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   return (await maps().deleteOne(k)).deletedCount === 1;
 }
 
 export async function addTokens(campaignId: string, mapId: string, tokens: Omit<MapToken, "id">[]): Promise<MapToken[] | null> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k || !tokens.length) return null;
   const made = tokens.map((t) => ({ ...t, id: tokenId() }));
@@ -141,6 +148,7 @@ export async function addTokens(campaignId: string, mapId: string, tokens: Omit<
  * Returns the map's new version, or null if nothing matched.
  */
 export async function moveToken(campaignId: string, mapId: string, id: string, x: number, y: number, ownerId?: string): Promise<number | null> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return null;
   const doc = await maps().findOne({ ...k, tokens: { $elemMatch: { id, ...(ownerId ? { ownerId } : {}) } } }, { projection: { tokens: 1, cols: 1, rows: 1 } });
@@ -156,6 +164,7 @@ export async function moveToken(campaignId: string, mapId: string, id: string, x
 }
 
 export async function updateToken(campaignId: string, mapId: string, id: string, change: Partial<Pick<MapToken, "name" | "hidden" | "color" | "size">>): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   const set: Record<string, unknown> = {};
@@ -165,6 +174,7 @@ export async function updateToken(campaignId: string, mapId: string, id: string,
 }
 
 export async function removeToken(campaignId: string, mapId: string, id: string): Promise<boolean> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return false;
   return (await maps().updateOne({ ...k, "tokens.id": id }, { $pull: { tokens: { id } }, ...bump() })).matchedCount === 1;
@@ -182,6 +192,7 @@ export async function mapTokens(campaignId: string, mapId: string): Promise<(Map
  * between (someone moved a token), so no change is lost. Returns the token as saved, or null.
  */
 export async function updateTokenWith(campaignId: string, mapId: string, id: string, change: (t: MapToken) => MapToken | null, tries = 6): Promise<MapToken | null> {
+  notifyTables(campaignId);
   const k = key(campaignId, mapId);
   if (!k) return null;
   for (let i = 0; i < tries; i++) {

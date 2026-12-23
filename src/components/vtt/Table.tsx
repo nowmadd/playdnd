@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { chooseCharacter, endCampaign, leaveTable, newInviteLink, removePlayer, renameTable, sendToTable, setCampaignStart } from "@/app/campaigns/actions";
 import { extraMoney } from "@/lib/character/startLevel";
-import { inputClass } from "@/components/wizard/ui";
-import { POLL_MS, type CampaignView, type PartyCard, type TableEvent } from "@/lib/vtt/table";
+import { inputBase, inputClass } from "@/components/wizard/ui";
+import { LIVE_POLL_MS, POLL_MS, TABLE_CHANGED, type CampaignView, type PartyCard, type TableEvent } from "@/lib/vtt/table";
 import type { TableState } from "@/lib/vtt/load";
 import { CombatPanel, PendingList } from "./CombatPanel";
 import { OpportunityList } from "./OpportunityList";
@@ -31,7 +31,11 @@ function merge(old: TableEvent[], add: TableEvent[]): TableEvent[] {
   return [...old, ...fresh].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).slice(-400);
 }
 
-/** Keeps the table up to date: asks the server for changes every couple of seconds while the page is visible. */
+/**
+ * Keeps the table up to date. With live updates (Ably) the server says when something changed and the
+ * table fetches at once, checking every few seconds only as a backup; without them it checks every
+ * couple of seconds while the page is visible.
+ */
 function useTableSync(initial: TableState, meId: string) {
   const [campaign, setCampaign] = useState(initial.campaign);
   const [events, setEvents] = useState(initial.events);
@@ -92,17 +96,65 @@ function useTableSync(initial: TableState, meId: string) {
     }
   }, [initial.campaign.id, meId, throwDice]);
 
+  // One fetch at a time; a signal that arrives meanwhile fetches once more right after.
+  const busy = useRef(false);
+  const again = useRef(false);
+  const refresh = useCallback(async () => {
+    if (busy.current) {
+      again.current = true;
+      return;
+    }
+    busy.current = true;
+    try {
+      do {
+        again.current = false;
+        await poll();
+      } while (again.current);
+    } finally {
+      busy.current = false;
+    }
+    // An open full sheet checks for changes too.
+    window.dispatchEvent(new Event(TABLE_CHANGED));
+  }, [poll]);
+
+  // Live updates: listen for "changed" on this campaign's channel.
+  const live = useRef(false);
+  useEffect(() => {
+    if (lost) return;
+    let gone = false;
+    let close: (() => void) | undefined;
+    // The device side of Ably (@ably/pubsub-device): each player connects with their own client ID.
+    void import("@ably/pubsub-device").then(({ createClient }) => {
+      if (gone) return;
+      const client = createClient({ authUrl: `/api/campaigns/${initial.campaign.id}/realtime`, clientId: meId, echoMessages: false });
+      client.connection.on((change) => {
+        const was = live.current;
+        live.current = change.current === "connected";
+        // Back online: catch up on anything missed.
+        if (live.current && !was) void refresh();
+      });
+      client.connection.on("failed", () => client.close());
+      void client.channels.get(`table:${initial.campaign.id}`).subscribe("changed", () => void refresh());
+      close = () => client.close();
+    });
+    return () => {
+      gone = true;
+      live.current = false;
+      close?.();
+    };
+  }, [initial.campaign.id, meId, lost, refresh]);
+
   useEffect(() => {
     if (lost) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     const tick = async () => {
-      if (document.visibilityState === "visible") await poll();
-      if (!stopped) timer = setTimeout(tick, POLL_MS);
+      if (document.visibilityState === "visible") await refresh();
+      if (!stopped) timer = setTimeout(tick, live.current ? LIVE_POLL_MS : POLL_MS);
     };
     timer = setTimeout(tick, POLL_MS);
     const wake = () => {
-      if (document.visibilityState === "visible") void poll();
+      if (document.visibilityState === "visible") void refresh();
     };
     document.addEventListener("visibilitychange", wake);
     return () => {
@@ -110,7 +162,7 @@ function useTableSync(initial: TableState, meId: string) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [poll, lost]);
+  }, [refresh, lost]);
 
   const add = useCallback(
     (e: TableEvent) => {
@@ -180,6 +232,10 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
   const fight = combat && map && combat.mapId === map.id ? combat : null;
   // A player's own character, in a small sheet at the bottom left.
   const [sheetState, setSheetState] = useLocalSetting("hearthtable.mysheet", "open", SHEET_STATES);
+  // The chat can be made larger: wider on a computer, taller on a phone.
+  const [chatSize, setChatSize] = useLocalSetting("hearthtable.chatsize", "normal", CHAT_SIZES);
+  const chatLarge = chatSize === "large";
+  const besideChat = chatOpen ? (chatLarge ? "lg:right-[576px]" : "lg:right-[396px]") : "";
   const myCard = isDm ? undefined : party.find((c) => c.ownerId === me.id);
   const myToken = myCard ? map?.tokens.find((t) => t.characterId === myCard.characterId) : undefined;
   const myTurn = !!myToken && fight?.currentTokenId === myToken.id;
@@ -258,7 +314,7 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
           onError={setMapError}
           onViewCenter={(p) => rememberCenter(map.id, p)}
           className="absolute inset-0"
-          controlsClassName={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 ${chatOpen ? "lg:right-[396px]" : ""}`}
+          controlsClassName={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 ${besideChat}`}
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center p-8 text-center text-muted">
@@ -304,7 +360,7 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
         </div>
       </header>
 
-      {party.length > 0 && !(panel && desktop) && <PartyFrames party={party} me={me.id} onOpen={() => togglePanel("party")} collapsed={framesHidden} onCollapse={() => setFramesHidden((h) => !h)} />}
+      {party.length > 0 && !(panel && desktop) && <PartyFrames campaignId={campaign.id} party={party} me={me.id} onOpen={() => togglePanel("party")} collapsed={framesHidden} onCollapse={() => setFramesHidden((h) => !h)} />}
       {isDm && map && map.id !== campaign.activeMapId && (
         <div className="pointer-events-none absolute left-1/2 top-[calc(4rem+env(safe-area-inset-top))] z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-accent px-3 py-1 text-xs font-semibold text-background shadow-lg">
           Players can&apos;t see this map
@@ -349,7 +405,18 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
       )}
 
       {chatOpen && (
-        <Sheet side="right" title="Chat and dice" onClose={toggleChat} flush>
+        <Sheet
+          side="right"
+          title="Chat and dice"
+          onClose={toggleChat}
+          flush
+          large={chatLarge}
+          extra={
+            <button onClick={() => setChatSize(chatLarge ? "normal" : "large")} aria-pressed={chatLarge} aria-label={chatLarge ? "Make the chat smaller" : "Make the chat larger"} title={chatLarge ? "Smaller" : "Larger"} className="flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground">
+              {chatLarge ? "⤡" : "⤢"}
+            </button>
+          }
+        >
           <Log events={events} campaign={campaign} me={me.id} isDm={isDm} onSent={add} className="flex min-h-0 flex-1 flex-col" />
         </Sheet>
       )}
@@ -368,7 +435,7 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
       {diceOn && <DiceTray queue={dice} onDone={doneDice} />}
 
       {isDm && combat && (combat.pending?.length || dmPrompts.length) && panel !== "combat" && !targeting ? (
-        <div className={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[calc(4rem+env(safe-area-inset-top))] z-20 flex max-h-[60dvh] w-[min(92vw,360px)] flex-col gap-3 overflow-y-auto ${chatOpen ? "lg:right-[396px]" : ""}`}>
+        <div className={`absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[calc(4rem+env(safe-area-inset-top))] z-20 flex max-h-[60dvh] w-[min(92vw,360px)] flex-col gap-3 overflow-y-auto ${besideChat}`}>
           {combat.pending?.length ? <PendingList campaignId={campaign.id} combat={combat} onChanged={poll} /> : null}
           {map && dmPrompts.length > 0 && <OpportunityList campaignId={campaign.id} map={map} prompts={dmPrompts} onTarget={startTargeting} onChanged={poll} />}
         </div>
@@ -396,10 +463,10 @@ export function Table({ initial, me, myCharacters }: { initial: TableState; me: 
         </div>
       )}
 
-      {fullSheet && <FullSheet characterId={fullSheet} onClose={closeFullSheet} besideChat={chatOpen} />}
+      {fullSheet && <FullSheet characterId={fullSheet} onClose={closeFullSheet} besideChat={besideChat} />}
 
       {bottomBusy && (
-        <div className={`absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 mx-auto max-w-xl ${chatOpen ? "lg:right-[396px]" : ""} ${sheetBeside ? "lg:left-[calc(340px+1.5rem)]" : ""}`}>
+        <div className={`absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 mx-auto max-w-xl ${besideChat} ${sheetBeside ? "lg:left-[calc(340px+1.5rem)]" : ""}`}>
           {mapError && (
             <p role="alert" className="mb-1 flex items-center justify-between gap-2 rounded-lg bg-surface/95 px-3 py-2 text-sm text-danger shadow-lg">
               {mapError}
@@ -468,16 +535,17 @@ function BarButton({ label, icon, onClick, active, badge, iconOnly, pulse }: { l
 }
 
 /** A floating panel: a bottom sheet on a phone, a side panel on a computer. */
-function Sheet({ side, title, onClose, children, flush }: { side: "left" | "right"; title: string; onClose: () => void; children: React.ReactNode; flush?: boolean }) {
+function Sheet({ side, title, onClose, children, flush, large, extra }: { side: "left" | "right"; title: string; onClose: () => void; children: React.ReactNode; flush?: boolean; large?: boolean; extra?: React.ReactNode }) {
   return (
     <aside
       aria-label={title}
-      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur lg:inset-x-auto lg:bottom-3 lg:top-[calc(4.5rem+env(safe-area-inset-top))] lg:h-auto lg:max-h-none lg:w-[380px] lg:rounded-xl lg:pb-0 ${
-        side === "right" ? "h-[72dvh] lg:right-3" : "max-h-[78dvh] lg:left-3"
+      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur lg:inset-x-auto lg:bottom-3 lg:top-[calc(4.5rem+env(safe-area-inset-top))] lg:h-auto lg:max-h-none lg:rounded-xl lg:pb-0 ${large ? "lg:w-[560px]" : "lg:w-[380px]"} ${
+        side === "right" ? `${large ? "h-[92dvh]" : "h-[72dvh]"} lg:right-3` : "max-h-[78dvh] lg:left-3"
       }`}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-border py-1 pl-4 pr-1">
-        <h2 className="font-display font-semibold">{title}</h2>
+        <h2 className="min-w-0 flex-1 font-display font-semibold">{title}</h2>
+        {extra}
         <button onClick={onClose} aria-label={`Close ${title}`} className="flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground">
           ✕
         </button>
@@ -488,7 +556,7 @@ function Sheet({ side, title, onClose, children, flush }: { side: "left" | "righ
 }
 
 /** Game-style frames for each character: initial, name, HP bar and AC. Tap to open the party. */
-function PartyFrames({ party, me, onOpen, collapsed, onCollapse }: { party: PartyCard[]; me: string; onOpen: () => void; collapsed: boolean; onCollapse: () => void }) {
+function PartyFrames({ campaignId, party, me, onOpen, collapsed, onCollapse }: { campaignId: string; party: PartyCard[]; me: string; onOpen: () => void; collapsed: boolean; onCollapse: () => void }) {
   return (
     <ul className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-[calc(4rem+env(safe-area-inset-top))] z-10 flex max-w-[46vw] flex-col gap-1 sm:max-w-56">
       <li>
@@ -502,7 +570,12 @@ function PartyFrames({ party, me, onOpen, collapsed, onCollapse }: { party: Part
         return (
           <li key={c.characterId}>
             <button onClick={onOpen} className={`flex w-full items-center gap-2 rounded-lg border bg-surface/85 p-1 pr-2 text-left shadow-lg backdrop-blur hover:border-accent ${c.ownerId === me ? "border-accent/60" : "border-border"}`}>
-              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-2 font-display text-sm font-bold ${c.dead ? "opacity-50" : ""}`}>{c.name.slice(0, 1).toUpperCase()}</span>
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-2 font-display text-sm font-bold ${c.dead ? "opacity-50 grayscale" : ""}`}
+                style={c.portrait ? { background: `center / cover no-repeat url("/api/campaigns/${campaignId}/portraits/${c.characterId}?v=${c.portrait}")` } : undefined}
+              >
+                {!c.portrait && c.name.slice(0, 1).toUpperCase()}
+              </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-1 text-xs">
                   <span className="truncate font-semibold">{c.name}</span>
@@ -556,7 +629,7 @@ function CampaignName({ campaign, isDm }: { campaign: CampaignView; isDm: boolea
         });
       }}
     >
-      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Campaign name" className={`${inputClass} w-64`} />
+      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Campaign name" className={`${inputBase} w-64`} />
       <button disabled={pending} className={button}>Save</button>
       <button type="button" onClick={() => setEditing(false)} className={quiet}>Cancel</button>
       {error && <span className="text-sm text-danger">{error}</span>}
@@ -768,6 +841,7 @@ function PlayerPanel({ campaign, me, characters, onChange, onOpenSheet }: { camp
 }
 
 const DICE = [4, 6, 8, 10, 12, 20, 100];
+const CHAT_SIZES = ["normal", "large"] as const;
 const noSubscribe = () => () => {};
 
 function Log({ events, campaign, me, isDm, onSent, className = "flex h-[70vh] min-h-96 flex-col rounded-xl border border-border bg-surface" }: { events: TableEvent[]; campaign: CampaignView; me: string; isDm: boolean; onSent: (e: TableEvent) => void; className?: string }) {
@@ -844,8 +918,8 @@ function Log({ events, campaign, me, isDm, onSent, className = "flex h-[70vh] mi
           <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} placeholder="For… (optional)" aria-label="What the roll is for" className={`${inputClass} ml-auto w-36 py-1 text-xs`} />
         </div>
         <DiceToggle />
-        <div className="flex gap-2">
-          <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Who sees it" className={`${inputClass} w-auto py-1 text-sm`}>
+        {/* Who sees it on its own slim row, so the message box keeps the full width beside Send. */}
+        <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Who sees it" className={`${inputClass} py-1 text-xs`}>
             <option value="">Everyone</option>
             {isDm ? (
               <>
@@ -857,7 +931,8 @@ function Log({ events, campaign, me, isDm, onSent, className = "flex h-[70vh] mi
             ) : (
               <option value="dm">Whisper the DM</option>
             )}
-          </select>
+        </select>
+        <div className="flex gap-2">
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -866,7 +941,7 @@ function Log({ events, campaign, me, isDm, onSent, className = "flex h-[70vh] mi
             aria-label="Message or dice"
             className={`${inputClass} min-w-0 flex-1`}
           />
-          <button disabled={pending || !text.trim()} className={button}>Send</button>
+          <button disabled={pending || !text.trim()} className={`${button} shrink-0`}>Send</button>
         </div>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </form>
@@ -874,17 +949,46 @@ function Log({ events, campaign, me, isDm, onSent, className = "flex h-[70vh] mi
   );
 }
 
+// Damage in combat lines: "12 Slashing", "9 damage", "→ 7 after defenses", "takes 14", "fails (14)".
+const DAMAGE_TEXT = /(\b\d+ (?:Acid|Bludgeoning|Cold|Fire|Force|Lightning|Necrotic|Piercing|Poison|Psychic|Radiant|Slashing|Thunder)\b(?: damage)?|\b\d+ damage\b|→ \d+ after defenses|(?<=takes )\d+\b|(?<=(?:saves|fails) \()\d+(?=\)))/g;
+const isDamageRoll = (label?: string) => !!label && /damage/i.test(label);
+
+/** A line of text with its damage numbers in red. */
+function WithDamage({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(DAMAGE_TEXT).map((part, i) =>
+        i % 2 ? (
+          <span key={i} className="font-semibold text-danger">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 function LogLine({ e, mine, toName, dmId, extra = "" }: { e: TableEvent; mine: boolean; toName?: string; dmId: string; extra?: string }) {
   const time = new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const privacy = e.to === "dm" ? (e.userId === dmId ? "hidden roll" : "whisper to DM") : toName ? `whisper to ${toName}` : undefined;
+  // Pill tags: a roll, or a roll with damage (an attack that hit, a damage roll).
+  const rolledDamage = e.rolls?.length ? e.rolls.some((r) => isDamageRoll(r.label)) : e.kind === "roll" && isDamageRoll(e.label);
   if (e.kind === "system") {
-    return <li className="text-center text-xs text-muted">{e.text}</li>;
+    return (
+      <li className="text-center text-xs text-muted">
+        <WithDamage text={e.text} />
+      </li>
+    );
   }
   const head = (
     <div className="flex items-baseline gap-2 text-xs">
       <span className={`font-semibold ${mine ? "text-accent" : ""}`}>{e.name}</span>
       {e.userId === dmId && <span className="text-muted">DM</span>}
       {privacy && <span className="rounded bg-surface-2 px-1 text-muted">{privacy}</span>}
+      {(!!e.rolls?.length || (e.kind === "roll" && !!e.roll)) && <span className="rounded-full border border-accent/50 bg-accent/15 px-2 text-[10px] font-semibold uppercase tracking-wide text-accent">Roll</span>}
+      {rolledDamage && <span className="rounded-full border border-danger/50 bg-danger/15 px-2 text-[10px] font-semibold uppercase tracking-wide text-danger">Damage</span>}
       <span className="ml-auto text-muted">{time}</span>
     </div>
   );
@@ -892,12 +996,14 @@ function LogLine({ e, mine, toName, dmId, extra = "" }: { e: TableEvent; mine: b
     return (
       <li className={`rounded-lg border p-2 ${privacy ? "border-dashed border-border" : "border-border"} bg-surface-2/40 ${extra}`}>
         {head}
-        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{e.text}</p>
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm">
+          <WithDamage text={e.text} />
+        </p>
         <ul className="mt-1 flex flex-wrap gap-1">
           {e.rolls.map((r, i) => (
             <li key={i} title={r.roll.terms.map((t) => (t.sides ? `${t.label} [${t.rolls.map((v, j) => (t.kept[j] === false ? `(${v})` : v)).join(", ")}]` : `${t.sign < 0 ? "−" : "+"}${t.value}`)).join(" ")} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-xs">
               <span className="text-muted">{r.label}</span>{" "}
-              <span className={`font-semibold ${r.roll.natural === 20 ? "text-success" : r.roll.natural === 1 ? "text-danger" : ""}`}>{r.roll.total}</span>
+              <span className={`font-semibold ${isDamageRoll(r.label) || r.roll.natural === 1 ? "text-danger" : r.roll.natural === 20 ? "text-success" : ""}`}>{r.roll.total}</span>
             </li>
           ))}
         </ul>
@@ -910,7 +1016,7 @@ function LogLine({ e, mine, toName, dmId, extra = "" }: { e: TableEvent; mine: b
       <li className={`rounded-lg border p-2 ${privacy ? "border-dashed border-border" : "border-border"} bg-surface-2/40 ${extra}`}>
         {head}
         <div className="mt-1 flex items-center gap-3">
-          <span className={`font-display text-2xl font-bold ${r.natural === 20 ? "text-success" : r.natural === 1 ? "text-danger" : ""}`}>{r.total}</span>
+          <span className={`font-display text-2xl font-bold ${isDamageRoll(e.label) || r.natural === 1 ? "text-danger" : r.natural === 20 ? "text-success" : ""}`}>{r.total}</span>
           <div className="min-w-0 text-xs">
             <div className="font-semibold">
               {e.label ? `${e.label} · ` : ""}
@@ -955,7 +1061,7 @@ function StartLevelSetting({ campaign, onChange }: { campaign: CampaignView; onC
       <h2 className="font-display text-lg font-semibold">New characters</h2>
       <label className="flex flex-wrap items-center gap-2">
         Start at
-        <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className={`${inputClass} w-auto py-1`}>
+        <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className={`${inputBase} w-auto py-1`}>
           {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>Level {n}</option>
           ))}

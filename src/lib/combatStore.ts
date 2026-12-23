@@ -3,6 +3,7 @@ import { ObjectId, type WithId } from "mongodb";
 import { getDb } from "./db";
 import type { CombatEntry } from "./vtt/combat";
 import type { ConditionTimer } from "./vtt/timers";
+import { notifyTables } from "./realtime";
 
 // The fight going on in a campaign: one record per campaign, while combat lasts.
 
@@ -103,6 +104,7 @@ export async function getCombat(campaignId: string): Promise<CombatState | null>
 
 /** Start a fight (replacing any earlier one). */
 export async function beginCombat(campaignId: string, mapId: string, order: CombatEntry[]): Promise<CombatState | null> {
+  notifyTables(campaignId);
   const c = oid(campaignId);
   if (!c) return null;
   await ensureIndexes();
@@ -113,6 +115,7 @@ export async function beginCombat(campaignId: string, mapId: string, order: Comb
 
 /** Change the fight from its latest state; retried if someone else changed it in between. */
 export async function updateCombat(campaignId: string, change: (s: CombatState) => CombatState | null, tries = 6): Promise<CombatState | null> {
+  notifyTables(campaignId);
   const c = oid(campaignId);
   if (!c) return null;
   for (let i = 0; i < tries; i++) {
@@ -131,6 +134,7 @@ export async function updateCombat(campaignId: string, change: (s: CombatState) 
 }
 
 export async function endCombatRecord(campaignId: string): Promise<boolean> {
+  notifyTables(campaignId);
   const c = oid(campaignId);
   if (!c) return false;
   return (await fights().deleteOne({ campaignId: c })).deletedCount === 1;

@@ -18,7 +18,7 @@ import {
 import type { CharacterInput } from "@/lib/character/schema";
 import { RARE_LANGUAGES, getBackground, getClass, getFeat, getSpecies } from "@/lib/rules";
 import { AbilitiesStep, BackgroundStep, ClassStep, DetailsStep, EquipmentStep, SkillsStep, SpeciesStep, SpellsStep, UNASSIGNED } from "./steps";
-import { inputClass } from "./ui";
+import { inputBase } from "./ui";
 import { extraMoney, startXp, suggestedItems } from "@/lib/character/startLevel";
 
 const STEP_LABELS: Record<Step | "review", string> = {
@@ -315,7 +315,7 @@ function StartLevel({ start, level, setLevel, extraGold, setExtraGold }: { start
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3 text-sm">
       <label className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">Starting level</span>
-        <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className={`${inputClass} w-auto py-1`}>
+        <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className={`${inputBase} w-auto py-1`}>
           {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>Level {n}{n === 1 ? " (new adventurer)" : ""}</option>
           ))}

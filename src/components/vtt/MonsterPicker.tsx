@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { addMonsters } from "@/app/campaigns/combatActions";
-import { inputClass } from "@/components/wizard/ui";
+import { inputBase, inputClass } from "@/components/wizard/ui";
 import type { Monster } from "@/lib/rules/monstersSrd";
 import { loadMonsters } from "./useMonster";
 
@@ -41,21 +41,24 @@ export function MonsterPicker({ campaignId, mapId, center, onChanged }: { campai
   return (
     <section className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3 text-sm">
       <h2 className="font-display text-lg font-semibold">Monsters</h2>
-      <div className="flex gap-2">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search (goblin, dragon, undead)" aria-label="Search monsters" className={`${inputClass} min-w-0 flex-1 py-1.5`} />
-        <select value={cr} onChange={(e) => setCr(Number(e.target.value))} aria-label="Challenge Rating" className={`${inputClass} w-auto py-1.5`}>
+      {/* The search box gets the full width; the Challenge Rating filter sits under it. */}
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search (goblin, dragon, undead)" aria-label="Search monsters" className={`${inputClass} py-2 text-base`} />
+      <div className="flex items-center gap-2 text-xs text-muted">
+        <span>Challenge Rating</span>
+        <select value={cr} onChange={(e) => setCr(Number(e.target.value))} aria-label="Challenge Rating" className={`${inputBase} w-auto py-1 text-sm`}>
           {CRS.map((c, i) => (
             <option key={c.label} value={i}>{c.label}</option>
           ))}
         </select>
+        {all && <span className="ml-auto">{list.length} found</span>}
       </div>
       {!all ? (
         <p className="text-muted">Loading monsters…</p>
       ) : (
-        <ul className="flex max-h-52 flex-col overflow-y-auto rounded-lg border border-border">
+        <ul className="flex max-h-[45dvh] min-h-40 flex-col overflow-y-auto rounded-lg border border-border">
           {list.map((m) => (
             <li key={m.id}>
-              <button onClick={() => setPicked(m)} aria-pressed={picked?.id === m.id} className={`flex w-full items-baseline justify-between gap-2 px-2 py-1.5 text-left hover:bg-surface-2 ${picked?.id === m.id ? "bg-accent/15" : ""}`}>
+              <button onClick={() => setPicked(m)} aria-pressed={picked?.id === m.id} className={`flex w-full items-baseline justify-between gap-2 px-2 py-2 text-left hover:bg-surface-2 ${picked?.id === m.id ? "bg-accent/15" : ""}`}>
                 <span className="truncate">{m.name}</span>
                 <span className="shrink-0 text-xs text-muted">CR {m.crLabel} · AC {m.ac} · {m.hp} HP</span>
               </button>
@@ -73,7 +76,7 @@ export function MonsterPicker({ campaignId, mapId, center, onChanged }: { campai
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1">
               How many
-              <input type="number" min={1} max={20} value={count} onChange={(e) => setCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className={`${inputClass} w-16 px-2 py-1`} />
+              <input type="number" min={1} max={20} value={count} onChange={(e) => setCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className={`${inputBase} w-16 px-2 py-1`} />
             </label>
             <label className="flex items-center gap-1 text-xs">
               <input type="checkbox" checked={rollHp} onChange={(e) => setRollHp(e.target.checked)} /> Roll HP ({picked.hpDice})

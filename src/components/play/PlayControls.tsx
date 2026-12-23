@@ -268,7 +268,8 @@ function DeathSaves({ maxHp, advantage = false, resources = [], rerollOnes = fal
           onClick={() => {
             const roll = rollD20(0, lucky.take(advantage ? "advantage" : undefined), { rerollOnes });
             setLast(roll.dice.length > 1 ? `${roll.dice.join(" and ")}, kept ${roll.kept}` : roll.dice[0]);
-            update((p) => deathSave(p, roll.kept, maxHp));
+            // Marked on the turn: in a fight it's refused off your turn, or a second time in one turn.
+            update((p) => ({ ...deathSave(p, roll.kept, maxHp), turn: { ...p.turn, deathSave: true } }));
           }}
         >
           Roll death save{advantage ? " (Advantage)" : ""}{last !== undefined ? ` (last: ${last})` : ""}

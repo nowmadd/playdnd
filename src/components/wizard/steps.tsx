@@ -68,7 +68,7 @@ import {
   type Skill,
   type Spell,
 } from "@/lib/rules";
-import { CastingAbilityPicker, ChipPicker, ChoiceCard, Section, SkillPicker, StepHeader, inputClass } from "./ui";
+import { CastingAbilityPicker, ChipPicker, ChoiceCard, Section, SkillPicker, StepHeader, inputBase, inputClass } from "./ui";
 
 export interface StepProps {
   draft: CharacterInput;
@@ -274,7 +274,7 @@ function AbilitySelect({ label, value, options, onChange }: { label: string; val
   return (
     <label className="flex items-center gap-2 text-sm">
       {label}
-      <select className={`${inputClass} w-auto`} value={value} onChange={(e) => onChange(e.target.value as Ability)}>
+      <select className={`${inputBase} w-auto`} value={value} onChange={(e) => onChange(e.target.value as Ability)}>
         {options.map((a) => (
           <option key={a} value={a}>
             {ABILITY_NAMES[a]}
@@ -508,7 +508,7 @@ function PoolAssigner({
             {primaries.includes(a) && <span className="ml-1 text-accent" title="Primary ability">★</span>}
           </span>
           <select
-            className={`${inputClass} w-20`}
+            className={`${inputBase} w-20`}
             value={slotOf[a] ?? ""}
             onChange={(e) => assign(a, e.target.value === "" ? undefined : Number(e.target.value))}
           >
@@ -550,7 +550,7 @@ function ManualScores({ scores, final, primaries, onChange }: { scores: AbilityS
               min={MANUAL_MIN}
               max={MANUAL_MAX}
               aria-label={`${ABILITY_NAMES[a]} score`}
-              className={`${inputClass} w-20`}
+              className={`${inputBase} w-20`}
               value={scores[a] || ""}
               onChange={(e) => {
                 const n = Math.floor(Number(e.target.value));
@@ -802,7 +802,7 @@ function Shop({ draft, purchases, onChange }: { draft: CharacterInput; purchases
       {picked && <p className="mt-1 text-xs text-muted">{picked.contents ? `Holds: ${packText(picked)}.` : picked.text}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <input className={inputClass} placeholder="Something else" value={custom.name} maxLength={60} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
-        <input className={`${inputClass} w-28`} placeholder="Price GP" inputMode="decimal" value={custom.cost} onChange={(e) => setCustom({ ...custom, cost: e.target.value })} />
+        <input className={`${inputBase} w-28`} placeholder="Price GP" inputMode="decimal" value={custom.cost} onChange={(e) => setCustom({ ...custom, cost: e.target.value })} />
         <button type="button" onClick={addCustom} className="rounded-md border border-border px-3 py-2 text-sm hover:border-accent">
           Add
         </button>

@@ -15,7 +15,7 @@ import {
   startCombat,
   toggleReaction,
 } from "@/app/campaigns/combatActions";
-import { inputClass } from "@/components/wizard/ui";
+import { inputBase } from "@/components/wizard/ui";
 import { COMBAT_MODES, MODE_LABELS, type CombatMode } from "@/lib/vtt/combat";
 import { isDown, type MapToken, type MapView } from "@/lib/vtt/map";
 import type { CombatView, PartyCard } from "@/lib/vtt/table";
@@ -101,6 +101,11 @@ export function CombatPanel({
               return (
                 <li key={e.tokenId} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${isCurrent ? "border-accent bg-accent/15" : "border-border"} ${out ? "opacity-50" : ""}`}>
                   <InitiativeBox value={e.initiative} editable={canEdit} onSet={(v) => run(() => setInitiative(campaignId, e.tokenId, v))} />
+                  {e.initiative === null && canEdit && (
+                    <button disabled={pending} onClick={() => run(() => rollForInitiative(campaignId, [e.tokenId]))} aria-label={`Roll Initiative for ${t?.name ?? "them"}`} title="Roll Initiative" className="-ml-1 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-accent text-base hover:bg-accent/15 disabled:opacity-50">
+                      🎲
+                    </button>
+                  )}
                   <button onClick={() => onFocus(e.tokenId)} className="min-w-0 flex-1 text-left">
                     <span className="flex items-center gap-1.5">
                       {t && <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: t.color }} />}
@@ -137,7 +142,7 @@ export function CombatPanel({
           </ol>
 
           <div className="flex flex-wrap gap-2">
-            {mode !== "manual" && combat.order.some((e) => e.initiative === null && (isDm || mine(tokens.get(e.tokenId)))) && (
+            {combat.order.some((e) => e.initiative === null && (isDm || mine(tokens.get(e.tokenId)))) && (
               <button disabled={pending} className={button} onClick={() => run(() => rollForInitiative(campaignId))}>
                 {isDm ? "Roll for everyone left" : "Roll my Initiative"}
               </button>
@@ -158,7 +163,8 @@ export function CombatPanel({
               </button>
             )}
           </div>
-          {mode === "manual" && <p className="text-xs text-muted">By hand: type each Initiative in its box. Change HP and conditions on each token (tap it on the map).</p>}
+          {mode === "manual" && <p className="text-xs text-muted">By hand: roll Initiative here, or roll your own dice and type it in its box. Change HP and conditions on each token (tap it on the map).</p>}
+          {mode === "free" && <p className="text-xs text-muted">Map and turns only: roll Initiative here, or roll your own dice and type it in its box. Use your sheets for everything else.</p>}
 
           {isDm && !!combat.pending?.length && <PendingList campaignId={campaignId} combat={combat} onChanged={onChanged} />}
 
@@ -304,7 +310,7 @@ export function PendingList({ campaignId, combat, onChanged }: { campaignId: str
                   aria-label={`Amount for ${t.name}`}
                   value={amounts[p.id]?.[t.tokenId] ?? String(t.amount)}
                   onChange={(e) => setAmounts((a) => ({ ...a, [p.id]: { ...a[p.id], [t.tokenId]: e.target.value.replace(/\D/g, "") } }))}
-                  className={`${inputClass} w-16 px-2 py-1 text-center`}
+                  className={`${inputBase} w-16 px-2 py-1 text-center`}
                 />
                 <span className="w-full text-xs text-muted">{t.lines.join(" + ")}</span>
               </li>

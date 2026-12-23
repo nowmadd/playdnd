@@ -1,6 +1,6 @@
 import "server-only";
 // Applies the turn rules (./turnRules.ts) to changes players make to their characters mid-fight.
-import { campaignIdsWithCharacter } from "../campaigns";
+import { campaignIdsWithCharacter, combatModeOf } from "../campaigns";
 import { modifyPlay } from "../characters";
 import { emptyPlay, slotKey, type PlayState } from "../character/play";
 import type { Character } from "../character/schema";
@@ -9,10 +9,14 @@ import { mapTokens } from "../maps";
 import { sheetOf } from "./party";
 import { checkPlayChange, markSlotSpell, type FightSpot, type PlayLimits } from "./turnRules";
 
-/** The character's place in a campaign's running fight (round 1 on), if it's in one. */
+/**
+ * The character's place in a campaign's running fight (round 1 on), if it's in one. In "Map and turns
+ * only" mode there's none: the turn rules aren't checked, so players use their sheets freely.
+ */
 export async function fightSpot(campaignId: string, characterId: string): Promise<(FightSpot & { tokenId: string }) | undefined> {
   const combat = await getCombat(campaignId);
   if (!combat || combat.round < 1) return undefined;
+  if ((await combatModeOf(campaignId)) === "free") return undefined;
   const map = await mapTokens(campaignId, combat.mapId);
   const token = map?.tokens.find((t) => t.characterId === characterId);
   if (!token || !combat.order.some((e) => e.tokenId === token.id)) return undefined;

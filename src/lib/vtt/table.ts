@@ -5,6 +5,10 @@ import type { RollResult } from "./dice";
 
 export const MAX_MEMBERS = 12;
 export const POLL_MS = 2000;
+/** With live updates connected, checks are only a backup. */
+export const LIVE_POLL_MS = 10_000;
+/** A window event the table fires after it refreshes, so an open full sheet checks too. */
+export const TABLE_CHANGED = "hearthtable:table-changed";
 
 export interface TableMember {
   userId: string;
@@ -74,8 +78,24 @@ export interface PartyCard {
   stable: boolean;
   deathSaves: { successes: number; failures: number };
   /** Attacks and damaging cantrips, for rolling them at the table. */
-  attacks: { name: string; bonus?: number; damage: string; range?: string; save?: { ability: string; dc: number } }[];
+  attacks: {
+    name: string;
+    bonus?: number;
+    damage: string;
+    range?: string;
+    save?: { ability: string; dc: number; half?: boolean };
+    /** No attack roll or save: the damage just lands (Magic Missile, a smite). */
+    auto?: boolean;
+    /** A leveled spell: its name, and what a later use takes (Witch Bolt's bolt each turn). */
+    spell?: string;
+    later?: "action" | "bonus" | "free";
+    note?: string;
+  }[];
   spellDc?: number;
+  /** A fingerprint of the character's portrait (none without one): its token picture's URL changes with it. */
+  portrait?: string;
+  /** Limited-use features to use at the table (Second Wind, Rage…). */
+  features: { name: string; value: string; uses: number; left: number; use?: "action" | "bonus" | "reaction"; heal?: string }[];
   /** Spell slots with how many are spent ("pact" for Pact Magic). */
   slots: { key: string; level: number; count: number; used: number; pact?: boolean }[];
   /** What's been used since the start of the character's turn. */

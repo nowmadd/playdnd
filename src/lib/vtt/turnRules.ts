@@ -99,6 +99,12 @@ export function checkPlayChange(before: PlayState, after: PlayState, limits: Pla
   if (!spot) return undefined;
   const b = before.turn ?? {};
   const a = after.turn ?? {};
+  // Death Saving Throws: one at the start of each of your turns. A roll marks the turn; a success
+  // (or Stable without healing) can only come from one.
+  const rolled = a.deathSave && !b.deathSave;
+  const saved = after.deathSaves.successes > before.deathSaves.successes;
+  if ((rolled || saved) && !spot.myTurn) return "It isn't your turn: you roll a Death Saving Throw at the start of your turn.";
+  if (saved && b.deathSave) return "You've already rolled your Death Saving Throw this turn.";
   if (!spot.myTurn) {
     if (a.action && !b.action) return "It isn't your turn: your Action comes on your turn.";
     if (a.bonus && !b.bonus) return "It isn't your turn: your Bonus Action comes on your turn.";

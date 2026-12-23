@@ -10,6 +10,8 @@ import type { Ability } from "../rules/types";
 import { abilityMod, monsterDefenses, parseDamage, parseRange, type DamagePart, type Defenses, type Reach } from "./combat";
 import { isDown, type MapToken } from "./map";
 import { sheetOf } from "./party";
+import { spellActions } from "./spellActions";
+import { castableSpells } from "./spells";
 
 export interface FighterAttack {
   name: string;
@@ -19,6 +21,14 @@ export interface FighterAttack {
   conditional?: (DamagePart & { when: string })[];
   /** Critical Hit on this natural roll or higher (Improved Critical: 19). */
   critFrom: number;
+  /** A leveled spell's later use (Witch Bolt's bolt each turn): what it takes, and its Concentration. */
+  later?: SpellLater;
+}
+
+export interface SpellLater {
+  spell: string;
+  use: "action" | "bonus" | "free";
+  concentration: boolean;
 }
 
 export interface FighterSave {
@@ -28,6 +38,9 @@ export interface FighterSave {
   damage: DamagePart[];
   half: boolean;
   area?: string;
+  /** No save: everyone picked takes the damage (Magic Missile, a smite). */
+  auto?: boolean;
+  later?: SpellLater;
 }
 
 export interface Fighter {
@@ -56,7 +69,7 @@ export interface Fighter {
 const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 
 export function pcFighter(token: MapToken, character: Character & { ownerId: string }): Fighter {
-  const { s, play, maxHp, fx } = sheetOf(character);
+  const { s, play, maxHp, fx, input, level } = sheetOf(character);
   const conditions = activeConditions(play, maxHp);
   const attacks: FighterAttack[] = [];
   const saveActions: FighterSave[] = [];
@@ -73,6 +86,18 @@ export function pcFighter(token: MapToken, character: Character & { ownerId: str
     const reach = rangedOnly ? parseRange(range, true) : parseRange(/^Touch/i.test(range) ? "5 ft" : range, false);
     const crit = a.notes.map((n) => /Critical Hit on (\d+)/.exec(n)?.[1]).find(Boolean);
     attacks.push({ name: a.name, bonus: a.attack, reach, damage, critFrom: crit ? Number(crit) : 20 });
+  }
+  // Leveled damage spells, at the slot level last cast.
+  for (const sa of spellActions(castableSpells(input, level, s.featureSpells), s, play)) {
+    const damage = parseDamage(sa.damage);
+    const later = sa.later ? { later: { spell: sa.spell, use: sa.later, concentration: sa.concentration } } : {};
+    if (sa.save) saveActions.push({ name: sa.name, ability: sa.save.ability, dc: sa.save.dc, damage, half: sa.save.half, ...later });
+    else if (sa.hit === "auto") saveActions.push({ name: sa.name, ability: "dex", dc: 0, damage, half: false, auto: true, ...later });
+    else {
+      const melee = sa.hit === "melee";
+      const range = /^(Touch|Self)/i.test(sa.range) ? "5 ft" : sa.range;
+      attacks.push({ name: sa.name, bonus: sa.bonus ?? 0, reach: parseRange(range, !melee), damage, critFrom: 20, ...later });
+    }
   }
   const petrified = conditions.includes("petrified");
   return {

@@ -86,6 +86,8 @@ export const playStateSchema = z.object({
   /** Travel pace outside combat. */
   pace: z.enum(["fast", "normal", "slow"]).optional(),
   underwater: z.boolean().optional(),
+  /** The last leveled spell cast and the slot level used: its damage at the table goes by that level. */
+  lastCast: z.object({ spell: z.string().max(80), level: z.number().int().min(1).max(9) }).optional(),
   /** What's been used since the start of the character's turn. */
   turn: z
     .object({

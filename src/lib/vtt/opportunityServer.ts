@@ -9,7 +9,8 @@ import { provoked, type Watcher } from "./opportunity";
 export async function promptOpportunity(user: { id: string; name: string }, campaignId: string, mapId: string, tokenId: string, from: { x: number; y: number }) {
   const f = await loadFight(user.id, campaignId, mapId);
   const c = f?.combat;
-  if (!f || !c || c.round < 1 || c.mapId !== mapId) return;
+  // No prompts in "Map and turns only" mode.
+  if (!f || !c || c.round < 1 || c.mapId !== mapId || f.campaign.combatMode === "free") return;
   const inFight = new Set(c.order.map((e) => e.tokenId));
   const mover = f.fighter(tokenId);
   if (!mover || mover.out || !inFight.has(tokenId)) return;

@@ -238,6 +238,7 @@ export function MapBoard({
                   t={t}
                   at={at}
                   cell={map.cell}
+                  image={tokenImageUrl(campaignId, t, t.characterId ? cards.get(t.characterId) : undefined)}
                   card={t.characterId ? cards.get(t.characterId) : undefined}
                   selected={selected === t.id}
                   movable={canMoveToken(t, me, dmId)}
@@ -247,7 +248,7 @@ export function MapBoard({
                 />
               );
             })}
-            {drag && <Token t={drag.token} at={drag.cur} cell={map.cell} selected movable ghost />}
+            {drag && <Token t={drag.token} at={drag.cur} cell={map.cell} image={tokenImageUrl(campaignId, drag.token, drag.token.characterId ? cards.get(drag.token.characterId) : undefined)} selected movable ghost />}
             {drag && (
               <div
                 className="pointer-events-none absolute rounded bg-black/80 px-2 py-0.5 font-semibold text-white"
@@ -277,7 +278,13 @@ function MapButton({ label, onClick, children }: { label: string; onClick: () =>
   );
 }
 
-function Token({ t, at, cell, card, selected, movable, faded, ghost, current, target }: { t: MapToken; at: Point; cell: number; card?: PartyCard; selected?: boolean; movable?: boolean; faded?: boolean; ghost?: boolean; current?: boolean; target?: boolean }) {
+/** A token's picture: a character's portrait, or the picture the DM gave it. None shows initials. */
+export function tokenImageUrl(campaignId: string, t: MapToken, card?: PartyCard): string | undefined {
+  if (t.characterId) return card?.portrait ? `/api/campaigns/${campaignId}/portraits/${t.characterId}?v=${card.portrait}` : undefined;
+  return t.imageId ? `/api/campaigns/${campaignId}/token-images/${t.imageId}` : undefined;
+}
+
+function Token({ t, at, cell, card, image, selected, movable, faded, ghost, current, target }: { t: MapToken; at: Point; cell: number; card?: PartyCard; image?: string; selected?: boolean; movable?: boolean; faded?: boolean; ghost?: boolean; current?: boolean; target?: boolean }) {
   const n = SIZE_SQUARES[t.size];
   const px = n * cell;
   const inner = t.size === "Tiny" ? 0.5 : 0.9;
@@ -297,7 +304,8 @@ function Token({ t, at, cell, card, selected, movable, faded, ghost, current, ta
         style={{
           width: px * inner,
           height: px * inner,
-          background: t.color,
+          // The picture covers the token's colour; the colour shows while it loads, and as a fallback.
+          background: image ? `center / cover no-repeat url("${image}"), ${t.color}` : t.color,
           borderWidth: Math.max(2, cell * 0.05),
           borderColor: target ? "var(--danger)" : selected ? "var(--accent)" : bloodied ? "#b91c1c" : "rgba(255,255,255,0.9)",
           fontSize: px * inner * 0.38,
@@ -305,7 +313,7 @@ function Token({ t, at, cell, card, selected, movable, faded, ghost, current, ta
           boxShadow: current ? `0 0 0 ${Math.max(3, cell * 0.07)}px var(--accent), 0 0 ${cell * 0.4}px var(--accent)` : undefined,
         }}
       >
-        {initials(t.name)}
+        {!image && initials(t.name)}
       </div>
       {down && (
         <div aria-label="down" className="pointer-events-none absolute inset-0 flex items-center justify-center font-bold text-danger" style={{ fontSize: px * 0.6, textShadow: "0 0 4px #000" }}>

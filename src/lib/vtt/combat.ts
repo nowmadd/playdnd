@@ -16,9 +16,12 @@ export { healthOf, type Health } from "./map";
  * - confirm: the app rolls attacks, saves and damage; the DM applies each result (or changes it).
  * - auto: the same, applied at once.
  */
-export const COMBAT_MODES = ["manual", "confirm", "auto"] as const;
+export const COMBAT_MODES = ["free", "manual", "confirm", "auto"] as const;
 export type CombatMode = (typeof COMBAT_MODES)[number];
+/** The app rolls attacks, saves and damage only in these; in the others people roll. */
+export const appRolls = (mode: CombatMode) => mode === "confirm" || mode === "auto";
 export const MODE_LABELS: Record<CombatMode, { name: string; detail: string }> = {
+  free: { name: "Map and turns only", detail: "The app keeps the map, Initiative and turn order, nothing else. Use your own sheets and dice; no rules are checked and nothing is rolled for you." },
   manual: { name: "By hand", detail: "The app keeps the turn order and HP. Roll in chat or with real dice and type the results." },
   confirm: { name: "App rolls, DM confirms", detail: "Attacks, saves and damage are rolled for you. Nothing changes until the DM taps Apply." },
   auto: { name: "Automatic", detail: "Attacks, saves and damage are rolled and applied at once. The DM can still fix HP by hand." },
@@ -365,9 +368,14 @@ export interface SaveOutcome {
 }
 
 /** Everyone in the effect saves; the damage is rolled once for all of them (half on a success if `half`). */
-export function resolveSave(o: { ability: Ability; dc: number; damage: DamagePart[]; half: boolean; targets: SaveTarget[]; rng: Rng }): { damage: RolledDamage[]; outcomes: SaveOutcome[] } {
+export function resolveSave(o: { ability: Ability; dc: number; damage: DamagePart[]; half: boolean; targets: SaveTarget[]; rng: Rng; auto?: boolean }): { damage: RolledDamage[]; outcomes: SaveOutcome[] } {
   const damage = rollDamage(o.damage, o.rng);
   const outcomes = o.targets.map((t) => {
+    // No save at all (Magic Missile, a smite): the damage lands.
+    if (o.auto) {
+      const taken = damageTaken(damage, t.defenses, false, false);
+      return { tokenId: t.tokenId, name: t.name, roll: undefined, success: false, damage: taken.total, lines: taken.lines, reasons: [] };
+    }
     const s = saveSituation(o.ability, t.conditions, t.advantage);
     let roll: RollResult | undefined;
     let success = false;

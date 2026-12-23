@@ -6,11 +6,14 @@ import { sendToTable } from "@/app/campaigns/actions";
 import { adjustHp, castSpell, changeSheet, concentrationCheck, deathSaveRoll, dismissPrompt, nextTurn, rollForInitiative, setInitiative } from "@/app/campaigns/combatActions";
 import { SpellInfo } from "@/components/SpellInfo";
 import { getSpell } from "@/lib/rules/spells";
-import { inputClass } from "@/components/wizard/ui";
-import type { CombatMode } from "@/lib/vtt/combat";
+import { inputBase } from "@/components/wizard/ui";
+import { appRolls, type CombatMode } from "@/lib/vtt/combat";
 import type { MapToken } from "@/lib/vtt/map";
 import type { PartyCard, TableEvent } from "@/lib/vtt/table";
 import type { Targeting } from "./TokenPanel";
+import { checkButton, saveButton } from "./rollButtons";
+import { attackRolls, effectRolls, type ChatRoll, type RollChoice } from "@/lib/vtt/manualRolls";
+import { RollChoiceChips, useChatRolls } from "./ChatRolls";
 
 export const SHEET_STATES = ["open", "min", "hidden"] as const;
 export type SheetState = (typeof SHEET_STATES)[number];
@@ -18,6 +21,25 @@ export type SheetState = (typeof SHEET_STATES)[number];
 type Done = { ok: boolean; error?: string };
 const iconButton = "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground";
 const signed = (n: number) => (n >= 0 ? `+${n}` : String(n));
+const USE_SHORT = { action: "Action", bonus: "Bonus", reaction: "Reaction" } as const;
+const LATER_TEXT = { action: "Action", bonus: "Bonus Action", free: "on a hit" } as const;
+
+type CardAttack = PartyCard["attacks"][number];
+
+/** "+5 · 2d12 Lightning", "DC 13 DEX · 8d6 Fire", or just the damage when it always hits. */
+function attackDetail(a: CardAttack): string {
+  const how = a.auto ? a.damage : a.save ? `DC ${a.save.dc} ${a.save.ability.toUpperCase()} · ${a.damage}` : `${signed(a.bonus ?? 0)} · ${a.damage}`;
+  return a.later ? `${how} · ${LATER_TEXT[a.later]}` : how;
+}
+
+/** By hand and Map and turns only: an attack's or spell's dice, to roll in chat. */
+const isAttackRoll = (a: CardAttack) => a.bonus !== undefined && !a.save && !a.auto;
+const chatRollsFor = (a: CardAttack, who: string, choice: RollChoice, crit = false): ChatRoll[] =>
+  isAttackRoll(a) ? attackRolls(who, a.name, a.bonus!, a.damage, choice, crit) : effectRolls(who, a.name, a.damage, a.save);
+
+/** Attacks roll against one target; saves and damage that always lands pick one or more. */
+const targetingFor = (a: CardAttack, tokenId: string): Targeting =>
+  a.save || a.auto ? { kind: "save", source: tokenId, action: a.name, label: a.name, targets: [] } : { kind: "attack", attacker: tokenId, attack: a.name, label: a.name };
 
 /**
  * The player's own character on the game screen: the numbers needed every turn, kept small.
@@ -64,6 +86,9 @@ export function MySheet({
   const [error, setError] = useState<string>();
   const [amount, setAmount] = useState("");
   const [pending, start] = useTransition();
+  // By hand and Map and turns only: attack and spell buttons roll their dice into the chat.
+  const chat = useChatRolls(campaignId, onChanged);
+  const [choice, setChoice] = useState<RollChoice>();
   const run = (fn: () => Promise<Done>) =>
     start(async () => {
       const r = await fn();
@@ -134,20 +159,23 @@ export function MySheet({
       <div className={`flex flex-col gap-2 rounded-xl border bg-surface/95 p-2 shadow-2xl backdrop-blur ${myTurn || initiative === null || needsAnswer ? "border-accent" : "border-border"}`}>
         {head}
         {urgent}
-        {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={mode === "manual"} pending={pending} run={run} />}
+        {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={!appRolls(mode)} pending={pending} run={run} />}
       </div>
     );
   }
 
   const n = Number(amount);
-  const rolling = mode !== "manual" && !!token;
-  const attacks = card.attacks.slice(0, 8);
+  const rolling = appRolls(mode) && !!token;
+  // Map and turns only: no turn rules, so nothing waits for your turn here.
+  const ruled = inFight && mode !== "free";
+  // Weapons and cantrips; a leveled spell only for its later uses while it lasts (Witch Bolt's bolt).
+  const attacks = card.attacks.filter((a) => !a.spell || (a.later && card.concentration === a.spell)).slice(0, 10);
   return (
     <div className={`flex max-h-[44dvh] flex-col gap-2 overflow-y-auto rounded-xl border bg-surface/95 p-2 text-sm shadow-2xl backdrop-blur ${myTurn ? "border-accent" : "border-border"}`}>
       {head}
       {urgent}
 
-      {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={mode === "manual"} pending={pending} run={run} />}
+      {initiative === null && token && <InitiativePrompt campaignId={campaignId} card={card} tokenId={token.id} manual={!appRolls(mode)} pending={pending} run={run} />}
 
       {card.spells.length > 0 && (
         <div className="flex gap-1 border-b border-border text-xs" role="tablist">
@@ -160,12 +188,12 @@ export function MySheet({
       )}
 
       {tab === "spells" && card.spells.length > 0 ? (
-        <SpellList campaignId={campaignId} card={card} token={token} rolling={rolling} onChanged={onChanged} onTarget={onTarget} />
+        <SpellList campaignId={campaignId} card={card} token={token} rolling={rolling} chatRolls={!appRolls(mode)} onChanged={onChanged} onTarget={onTarget} />
       ) : (
       <>
       {token && !card.dead && (
         <div className="flex items-center gap-1">
-          <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} placeholder="HP" aria-label="Amount of HP" className={`${inputClass} w-14 px-2 py-1 text-center text-sm`} />
+          <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} placeholder="HP" aria-label="Amount of HP" className={`${inputBase} w-14 px-2 py-1 text-center text-sm`} />
           {(["damage", "heal", "temp"] as const).map((kind) => (
             <button
               key={kind}
@@ -234,7 +262,7 @@ export function MySheet({
         )}
       </div>
 
-      {inFight && myTurn && !card.dead && card.hp > 0 && (
+      {ruled && myTurn && !card.dead && card.hp > 0 && (
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Actions anyone can take">
           {(["dash", "disengage", "dodge"] as const).map((act) => {
             const on = act === "dodge" ? card.dodging : card.turn[act];
@@ -255,12 +283,32 @@ export function MySheet({
       )}
       {card.dodging && !(inFight && myTurn) && <p className="text-xs text-accent">Dodging until the start of your next turn.</p>}
 
+      {card.features.length > 0 && !card.dead && (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Features">
+          {card.features.map((ft) => {
+            const busy = ruled && ft.use && ft.use !== "reaction" && (!myTurn || card.turn[ft.use]);
+            return (
+              <button
+                key={ft.name}
+                disabled={pending || ft.left <= 0 || !!busy}
+                title={ft.value}
+                onClick={() => run(() => changeSheet(campaignId, { op: "feature", characterId: card.characterId, name: ft.name }))}
+                className="rounded-md border border-border px-2 py-1 text-xs hover:border-accent disabled:opacity-50"
+              >
+                <span className="font-semibold">{ft.name}</span>
+                <span className="ml-1 text-muted">{ft.use ? `${USE_SHORT[ft.use]} · ` : ""}{ft.left}/{ft.uses}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {card.slots.length > 0 && <SlotRows campaignId={campaignId} card={card} pending={pending} run={run} />}
 
       {attacks.length > 0 && (
         <div className="flex flex-col gap-1">
           {attacks.map((a) => {
-            const detail = a.save ? `DC ${a.save.dc} ${a.save.ability.toUpperCase()} · ${a.damage}` : `${signed(a.bonus ?? 0)} · ${a.damage}`;
+            const detail = attackDetail(a);
             const body = (
               <>
                 <span className="truncate font-semibold">{a.name}</span>
@@ -270,18 +318,37 @@ export function MySheet({
             return rolling ? (
               <button
                 key={a.name}
-                onClick={() => onTarget(a.save ? { kind: "save", source: token!.id, action: a.name, label: a.name, targets: [] } : { kind: "attack", attacker: token!.id, attack: a.name, label: a.name })}
+                title={a.note}
+                onClick={() => onTarget(targetingFor(a, token!.id))}
                 className="flex items-baseline justify-between gap-2 rounded-md border border-border px-2 py-1 text-left hover:border-accent"
               >
                 {body}
               </button>
-            ) : (
+            ) : appRolls(mode) ? (
               <div key={a.name} className="flex items-baseline justify-between gap-2 px-2 py-0.5">
                 {body}
               </div>
+            ) : (
+              <div key={a.name} className="flex gap-1">
+                <button disabled={chat.pending} title={a.note} onClick={() => (token && isAttackRoll(a) ? onTarget(targetingFor(a, token.id)) : chat.post(chatRollsFor(a, card.name, choice)))} className="flex min-w-0 flex-1 items-baseline justify-between gap-2 rounded-md border border-border px-2 py-1 text-left hover:border-accent disabled:opacity-50">
+                  {body}
+                </button>
+                {isAttackRoll(a) && !token && (
+                  <button disabled={chat.pending} onClick={() => chat.post(chatRollsFor(a, card.name, choice, true))} title="Critical hit: roll the damage dice twice" className="shrink-0 rounded-md border border-border px-2 text-xs hover:border-accent disabled:opacity-50">
+                    Crit
+                  </button>
+                )}
+              </div>
             );
           })}
-          {mode !== "manual" && !token && <p className="text-xs text-muted">Put your token on the map to roll attacks here.</p>}
+          {!appRolls(mode) && (
+            <>
+              {!token && <RollChoiceChips value={choice} onChange={setChoice} />}
+              <p className="text-xs text-muted">{token ? "Tap an attack, then its target (or none): the chat says Hit or Miss. Change HP on the tokens." : "Tap to roll its dice in chat for everyone; then change HP on the tokens."}</p>
+            </>
+          )}
+          {chat.error && <p role="alert" className="text-xs text-danger">{chat.error}</p>}
+          {appRolls(mode) && !token && <p className="text-xs text-muted">Put your token on the map to roll attacks here.</p>}
         </div>
       )}
       </>
@@ -328,7 +395,8 @@ function Urgent({
 }) {
   const dying = card.hp === 0 && !card.dead && !card.stable;
   const melee = card.attacks.filter((a) => !a.save && a.bonus !== undefined && !/^\d+\/\d+ ft/.test(a.range ?? "")).slice(0, 4);
-  const canRollDeath = !inFight || (myTurn && !card.turn.deathSave);
+  const ruled = inFight && mode !== "free";
+  const canRollDeath = !ruled || (myTurn && !card.turn.deathSave);
   if (!dying && !card.concentrationSave && !prompts.length) return null;
   return (
     <div className="flex flex-col gap-1.5">
@@ -357,8 +425,8 @@ function Urgent({
           <button disabled={pending || !canRollDeath} onClick={() => run(() => deathSaveRoll(campaignId, card.characterId))} className="rounded-md bg-danger px-2.5 py-1 font-semibold text-background disabled:opacity-50">
             Roll Death Save
           </button>
-          {inFight && !canRollDeath && <span className="text-muted">{card.turn.deathSave ? "Rolled this turn." : "Roll at the start of your turn."}</span>}
-          {inFight && mode !== "manual" && <span className="w-full text-muted">The app rolls it for you when your turn starts.</span>}
+          {ruled && !canRollDeath && <span className="text-muted">{card.turn.deathSave ? "Rolled this turn." : "Roll at the start of your turn."}</span>}
+          {inFight && appRolls(mode) && <span className="w-full text-muted">The app rolls it for you when your turn starts.</span>}
         </div>
       )}
       {prompts.map((p) => (
@@ -366,7 +434,7 @@ function Urgent({
           <span className="w-full">
             <b>{names(p.target)}</b> is leaving your reach. Opportunity Attack with your Reaction?
           </span>
-          {mode !== "manual" && token
+          {appRolls(mode) && token
             ? melee.map((a) => (
                 <button key={a.name} onClick={() => onTarget({ kind: "attack", attacker: token.id, attack: a.name, label: `Opportunity Attack: ${a.name}`, target: p.target })} className="rounded-md bg-accent px-2.5 py-1 font-semibold text-background">
                   {a.name}
@@ -392,8 +460,9 @@ function Box({ label, value, title }: { label: string; value: string; title?: st
 }
 
 /** The character's spells by level: tap a name for its rules, Cast to spend a slot (and start Concentration). */
-function SpellList({ campaignId, card, token, rolling, onChanged, onTarget }: { campaignId: string; card: PartyCard; token?: MapToken; rolling: boolean; onChanged: () => void; onTarget: (t: Targeting) => void }) {
+function SpellList({ campaignId, card, token, rolling, chatRolls, onChanged, onTarget }: { campaignId: string; card: PartyCard; token?: MapToken; rolling: boolean; chatRolls: boolean; onChanged: () => void; onTarget: (t: Targeting) => void }) {
   const [casting, setCasting] = useState<string>();
+  const chat = useChatRolls(campaignId, onChanged);
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
   const [pending, start] = useTransition();
   const spells = card.spells.flatMap((k) => {
@@ -407,9 +476,18 @@ function SpellList({ campaignId, card, token, rolling, onChanged, onTarget }: { 
       setMessage(r.ok ? { ok: true, text: r.text } : { ok: false, text: r.error });
       setCasting(undefined);
       onChanged();
-      // A spell that attacks or forces a save goes on to picking targets.
-      const roll = r.ok && rolling && token ? card.attacks.find((a) => a.name === name) : undefined;
-      if (roll && token) onTarget(roll.save ? { kind: "save", source: token.id, action: roll.name, label: roll.name, targets: [] } : { kind: "attack", attacker: token.id, attack: roll.name, label: roll.name });
+      // A spell that attacks or forces a save goes on to picking targets; with a choice (a damage type,
+      // an attack and an explosion), its buttons below pick.
+      const rolls = r.ok && rolling && token ? card.attacks.filter((a) => (a.name === name || a.spell === name) && !a.later) : [];
+      if (rolls.length === 1 && token) onTarget(targetingFor(rolls[0], token.id));
+      else if (rolls.length > 1 && r.ok) setMessage({ ok: true, text: `${r.text} Pick how it hits below.` });
+      // By hand: casting rolls its dice in chat (or says to pick which, when it has several).
+      if (r.ok && chatRolls) {
+        const mine = card.attacks.filter((a) => (a.name === name || a.spell === name) && !a.later);
+        if (mine.length === 1 && token && isAttackRoll(mine[0])) onTarget(targetingFor(mine[0], token.id));
+        else if (mine.length === 1) chat.post(chatRollsFor(mine[0], card.name, undefined));
+        else if (mine.length > 1) setMessage({ ok: true, text: `${r.text} Roll how it hits below.` });
+      }
     });
 
   return (
@@ -451,6 +529,18 @@ function SpellList({ campaignId, card, token, rolling, onChanged, onTarget }: { 
                       {open ? "Close" : "Cast"}
                     </button>
                   </div>
+                  {k.sp.level > 0 && ((rolling && token) || chatRolls) && (() => {
+                    const rolls = card.attacks.filter((a) => a.spell === k.sp.name && (!a.later || a.later === "free" || card.concentration === k.sp.name));
+                    return rolls.length > 0 ? (
+                      <div className="mt-1 flex flex-wrap gap-1 text-xs">
+                        {rolls.map((a) => (
+                          <button key={a.name} title={a.note} disabled={chat.pending} onClick={() => (token && (rolling || isAttackRoll(a)) ? onTarget(targetingFor(a, token.id)) : chat.post(chatRollsFor(a, card.name, undefined)))} className="rounded-md border border-border px-2 py-0.5 hover:border-accent disabled:opacity-50">
+                            {a.name === k.sp.name ? "Roll" : a.name.slice(k.sp.name.length + 2, -1)} <span className="text-muted">{attackDetail(a)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null;
+                  })()}
                   {open && (
                     <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
                       <span className="text-muted">Use:</span>
@@ -501,8 +591,8 @@ function Abilities({ campaignId, card, onRolled }: { campaignId: string; card: P
     <div>
       <div className="grid grid-cols-6 gap-1 text-center">
         {card.abilities.map((a) => (
-          <div key={a.ability} className="flex flex-col overflow-hidden rounded-md bg-surface-2/60">
-            <button disabled={pending} onClick={() => roll(a.mod, `${ABILITY_LABEL[a.ability]} check`)} title={`Roll a ${ABILITY_LABEL[a.ability]} check`} className="px-0.5 pt-0.5 hover:bg-surface-2">
+          <div key={a.ability} className="flex flex-col gap-1">
+            <button disabled={pending} onClick={() => roll(a.mod, `${ABILITY_LABEL[a.ability]} check`)} title={`Roll a ${ABILITY_LABEL[a.ability]} check`} className={checkButton}>
               <span className="block text-[10px] font-semibold uppercase text-muted">{a.ability}</span>
               <span className="block text-sm font-bold leading-tight">{signed(a.mod)}</span>
             </button>
@@ -510,7 +600,7 @@ function Abilities({ campaignId, card, onRolled }: { campaignId: string; card: P
               disabled={pending}
               onClick={() => roll(a.save, `${ABILITY_LABEL[a.ability]} save`)}
               title={`Roll a ${ABILITY_LABEL[a.ability]} saving throw${a.proficient ? " (proficient)" : ""}`}
-              className={`border-t border-border/60 py-0.5 text-[10px] leading-tight hover:bg-surface-2 ${a.proficient ? "font-semibold text-accent" : "text-muted"}`}
+              className={`${saveButton} ${a.proficient ? "border-accent/70 font-semibold text-accent" : "border-border text-muted"}`}
             >
               save {signed(a.save)}
               {a.proficient ? " •" : ""}
@@ -518,7 +608,7 @@ function Abilities({ campaignId, card, onRolled }: { campaignId: string; card: P
           </div>
         ))}
       </div>
-      <p className="mt-0.5 text-[10px] text-muted">Tap a modifier to roll a check, or a save to roll it. • = proficient.</p>
+      <p className="mt-1 text-[10px] text-muted">Tap a box to roll a check, or a save button to roll the save. • = proficient.</p>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </div>
   );
@@ -564,24 +654,27 @@ function SlotRows({ campaignId, card, pending, run }: { campaignId: string; card
 /** A fight started and this character has no Initiative yet: roll it (or, By hand, type the roll in). */
 function InitiativePrompt({ campaignId, card, tokenId, manual, pending, run }: { campaignId: string; card: PartyCard; tokenId: string; manual: boolean; pending: boolean; run: (fn: () => Promise<Done>) => void }) {
   const [value, setValue] = useState("");
-  if (!manual) {
-    return (
-      <button disabled={pending} onClick={() => run(() => rollForInitiative(campaignId, [tokenId]))} className="animate-pulse rounded-lg bg-accent px-3 py-2 text-sm font-bold text-background disabled:animate-none disabled:opacity-60">
-        🎲 Roll Initiative ({signed(card.initiative)})
-      </button>
-    );
-  }
+  const roll = (
+    <button disabled={pending} onClick={() => run(() => rollForInitiative(campaignId, [tokenId]))} className="animate-pulse rounded-lg bg-accent px-3 py-2 text-sm font-bold text-background disabled:animate-none disabled:opacity-60">
+      🎲 Roll Initiative ({signed(card.initiative)})
+    </button>
+  );
+  if (!manual) return roll;
+  // Rolling real dice: type the total in, or let the app roll.
   return (
-    <form
-      className="flex items-center gap-2 rounded-lg border border-accent p-2 text-xs"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (value) run(() => setInitiative(campaignId, tokenId, Number(value)));
-      }}
-    >
-      <span>Roll d20 {signed(card.initiative)} and type the total:</span>
-      <input inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value.replace(/[^\d-]/g, ""))} aria-label="Your Initiative" className={`${inputClass} w-14 px-2 py-1 text-center`} />
-      <button disabled={pending || !value} className="rounded-md bg-accent px-2 py-1 font-semibold text-background disabled:opacity-50">Set</button>
-    </form>
+    <div className="flex flex-col gap-1">
+      {roll}
+      <form
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-accent p-2 text-xs"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value) run(() => setInitiative(campaignId, tokenId, Number(value)));
+        }}
+      >
+        <span>Or roll d20 {signed(card.initiative)} yourself and type the total:</span>
+        <input inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value.replace(/[^\d-]/g, ""))} aria-label="Your Initiative" className={`${inputBase} w-14 px-2 py-1 text-center`} />
+        <button disabled={pending || !value} className="rounded-md bg-accent px-2 py-1 font-semibold text-background disabled:opacity-50">Set</button>
+      </form>
+    </div>
   );
 }

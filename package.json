@@ -12,6 +12,8 @@
     "seed:spells": "tsx scripts/seed-spells.mts"
   },
   "dependencies": {
+    "@ably/pubsub-device": "^3.4.1",
+    "@ably/pubsub-server": "^3.4.1",
     "@auth/mongodb-adapter": "^3.11.3",
     "mongodb": "^6.22.0",
     "next": "16.5.3",
